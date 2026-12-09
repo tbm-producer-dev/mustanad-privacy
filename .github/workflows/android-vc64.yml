@@ -1,0 +1,72 @@
+name: android-vc64
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref: { description: 'app repo ref to build', required: false, default: 'feat/1.4.30.1' }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPO }}
+          token: ${{ secrets.APP_TOKEN }}
+          path: app
+          ref: ${{ inputs.app_ref }}
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+
+      - name: install sdk pieces
+        run: |
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          export ANDROID_SDK_ROOT=$ANDROID_HOME
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
+          SDKM=$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+          "$SDKM" --install "platforms;android-33" "build-tools;33.0.2" "platform-tools" 2>&1 | tail -2
+
+      - name: deps
+        run: |
+          cd app && npm ci --no-audit --no-fund 2>&1 | tail -3
+
+      - name: build the bundle
+        run: |
+          cd app
+          npx esbuild src/app.js --bundle --format=iife --outfile=www-src/app.js --minify --target=chrome72 \
+            --define:process.env.NODE_ENV='"production"' --define:__APPVER__='"0.4.50"' \
+            --define:__PAYBUILD=true --define:__WINBUILD=true --define:__OPENTEST=false --log-level=warning
+          ls -l www-src/app.js
+          grep -c structuredClone www-src/app.js || true
+
+      - name: obfuscate (same settings and seed as ci/local-build.sh)
+        run: |
+          cd app
+          npx --yes javascript-obfuscator www-src/app.js --output www-src/app.js --compact true \
+            --identifier-names-generator hexadecimal --rename-globals false --string-array true \
+            --string-array-threshold 0.75 --string-array-encoding base64 --control-flow-flattening true \
+            --control-flow-flattening-threshold 0.75 --dead-code-injection false --self-defending false \
+            --simplify true --split-strings false --transform-object-keys false --seed 20261208
+          node --check www-src/app.js && echo "syntax ok"
+          python3 -c "import hashlib,pathlib;d=pathlib.Path('www-src/app.js').read_bytes();print('app.js bytes',len(d),'sha256',hashlib.sha256(d).hexdigest())"
+
+      - name: pack the parts
+        run: |
+          cd app
+          python3 ci/pack-bundle.py
+          ls -l www-src/bundle.v2.part* | tail -3
+
+      - name: unsigned apk
+        run: |
+          cd app
+          GITHUB_WORKSPACE=$PWD bash ci/build-unsigned-apk.sh 2>&1 | tail -25
+          ls -l dist/*.apk
+          sha256sum dist/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk64
+          path: app/dist/*.apk
