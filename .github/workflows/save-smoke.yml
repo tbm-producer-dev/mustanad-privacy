@@ -1,0 +1,59 @@
+name: save-smoke
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref: { description: 'app repo ref to build', required: false, default: 'feat/1.4.30.1' }
+      code: { description: 'activation code for the second profile', required: false, default: 'MP-F42C-6R4H-4Y82' }
+jobs:
+  save:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPO }}
+          token: ${{ secrets.APP_TOKEN }}
+          path: app
+          ref: ${{ inputs.app_ref }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: build host
+        shell: pwsh
+        run: |
+          cd app
+          dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
+          if (Test-Path out\www) { Remove-Item -Recurse -Force out\www }
+          Copy-Item -Recurse www-src out\www
+          Write-Output ("app.js sha256=" + (Get-FileHash out\www\app.js -Algorithm SHA256).Hash.ToLower())
+          Write-Output ("zRot present=" + ((Select-String -Path out\www\index.html -Pattern 'id="zRot"' -SimpleMatch | Measure-Object).Count))
+      - name: save test in a trial profile
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\a\sv1" | Out-Null
+          Copy-Item app\ci\sample.pdf "D:\a\sv1\sample.pdf" -Force
+          $p = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--savetest','D:\a\sv1' -PassThru
+          $p.WaitForExit(420000) | Out-Null
+          Write-Output ("trial savetest exited=" + $p.HasExited + " code=" + $p.ExitCode)
+          if (Test-Path "D:\a\sv1\savetest.json") { Get-Content "D:\a\sv1\savetest.json" -Raw | Write-Output }
+          if (Test-Path "D:\a\sv1\savetest-fail.txt") { Get-Content "D:\a\sv1\savetest-fail.txt" -Raw | Write-Output }
+          if (-not $p.HasExited) { $p.Kill() }
+
+      - name: save test after activating the code
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\a\sv2" | Out-Null
+          Copy-Item app\ci\sample.pdf "D:\a\sv2\sample.pdf" -Force
+          $p = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--savetest','D:\a\sv2','${{ inputs.code }}' -PassThru
+          $p.WaitForExit(420000) | Out-Null
+          Write-Output ("activated savetest exited=" + $p.HasExited + " code=" + $p.ExitCode)
+          if (Test-Path "D:\a\sv2\savetest.json") { Get-Content "D:\a\sv2\savetest.json" -Raw | Write-Output }
+          if (Test-Path "D:\a\sv2\savetest-fail.txt") { Get-Content "D:\a\sv2\savetest-fail.txt" -Raw | Write-Output }
+          if (-not $p.HasExited) { $p.Kill() }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: save
+          path: |
+            D:/a/sv1/**
+            D:/a/sv2/**
