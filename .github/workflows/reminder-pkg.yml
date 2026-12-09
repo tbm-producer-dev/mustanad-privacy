@@ -33,6 +33,10 @@ jobs:
           Set-ItemProperty -Path $k -Name AllowDevelopmentWithoutDevLicense -Value 1 -Type DWord
           cd $env:GITHUB_WORKSPACE\app
           python ci/local-prepare.py www-src "D:\a\rp\layout"
+          # local-prepare rewrites host/BuildInfo.g.cs, so the exe has to be built AFTER it. Building
+          # first left the exe carrying the previous build's hashes, the app refused its own www, and
+          # the reminder test never ran (run 48431303842: activated pid=7740, no reminderstest.json).
+          dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -p:DefineConstants=MUSTANAD_TEST_HOOK -o out
           Copy-Item "$env:GITHUB_WORKSPACE\app\out\MustanadHost.exe" "D:\a\rp\layout\MustanadHost.exe" -Force
           Get-ChildItem "$env:GITHUB_WORKSPACE\app\out" -Filter *.dll | ForEach-Object { Copy-Item $_.FullName "D:\a\rp\layout\" -Force }
           Remove-Item -Recurse -Force "D:\a\rp\layout\www" -ErrorAction SilentlyContinue
