@@ -33,7 +33,6 @@ jobs:
           Set-ItemProperty -Path $k -Name AllowDevelopmentWithoutDevLicense -Value 1 -Type DWord
           cd $env:GITHUB_WORKSPACE\app
           python ci/local-prepare.py www-src "D:\a\rp\layout"
-          Get-ChildItem "D:\a\rp\layout" | Select-Object Name | Format-Table -AutoSize | Out-String | Write-Output
           Copy-Item "$env:GITHUB_WORKSPACE\app\out\MustanadHost.exe" "D:\a\rp\layout\MustanadHost.exe" -Force
           Get-ChildItem "$env:GITHUB_WORKSPACE\app\out" -Filter *.dll | ForEach-Object { Copy-Item $_.FullName "D:\a\rp\layout\" -Force }
           Remove-Item -Recurse -Force "D:\a\rp\layout\www" -ErrorAction SilentlyContinue
@@ -43,51 +42,20 @@ jobs:
           $sq150 = ($a | Where-Object { $_ -like 'Square150x150Logo*' } | Select-Object -First 1)
           $sq44  = ($a | Where-Object { $_ -like 'Square44x44Logo*' }  | Select-Object -First 1)
           $stor  = ($a | Where-Object { $_ -like 'StoreLogo*' }       | Select-Object -First 1)
-          $mf = @"
-<?xml version="1.0" encoding="utf-8"?>
-<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap">
-  <Identity Name="MustanadPro.Test" Publisher="CN=MustanadTest" Version="1.4.30.1.0" ProcessorArchitecture="x64" />
-  <Properties>
-    <DisplayName>Mustanad Pro Test</DisplayName>
-    <PublisherDisplayName>Mustanad</PublisherDisplayName>
-    <Logo>assets\$stor</Logo>
-  </Properties>
-  <Dependencies>
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" />
-  </Dependencies>
-  <Resources>
-    <Resource Language="en-us" />
-  </Resources>
-  <Applications>
-    <Application Id="App" Executable="MustanadHost.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="Mustanad Pro Test" Description="Mustanad Pro Test" BackgroundColor="transparent" Square150x150Logo="assets\$sq150" Square44x44Logo="assets\$sq44" />
-    </Application>
-  </Applications>
-</Package>
-"@
-          Set-Content -Path "D:\a\rp\layout\AppxManifest.xml" -Value $mf -Encoding UTF8
-          $a = Get-ChildItem "D:\a\rp\layout\assets" | Select-Object -ExpandProperty Name
-          Write-Output ("assets: " + ($a -join ", "))
-          $sq150 = ($a | Where-Object { $_ -like 'Square150x150Logo*' } | Select-Object -First 1)
-          $sq44  = ($a | Where-Object { $_ -like 'Square44x44Logo*' }  | Select-Object -First 1)
-          $stor  = ($a | Where-Object { $_ -like 'StoreLogo*' }       | Select-Object -First 1)
           $mf = Get-Content "$env:GITHUB_WORKSPACE\.github\dev-manifest.tpl.xml" -Raw
           $mf = $mf.Replace('__STORE__', $stor).Replace('__SQ150__', $sq150).Replace('__SQ44__', $sq44)
           Set-Content -Path "D:\a\rp\layout\AppxManifest.xml" -Value $mf -Encoding UTF8
-          Get-Content "D:\a\rp\layout\AppxManifest.xml" -Raw | Write-Output
           Add-AppxPackage -Register "D:\a\rp\layout\AppxManifest.xml" -ErrorAction Stop
           Start-Sleep -Seconds 3
-          $inst = Get-AppxPackage | Where-Object { $_.Name -like '*Mustanad*' -or $_.Name -like '*Mohamedfathy*' }
-          foreach ($i in $inst) { Write-Output ("registered " + $i.PackageFullName + " Location=" + $i.InstallLocation) }
+          Get-AppxPackage | Where-Object { $_.Name -like '*Mustanad*' } | ForEach-Object { Write-Output ("registered " + $_.PackageFullName + " Location=" + $_.InstallLocation) }
 
       - name: run the reminder test from inside the package layout
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "D:\a\rp\rem" | Out-Null
-          $exe = "D:\a\rp\layout\MustanadHost.exe"
-          $p = Start-Process -FilePath $exe -ArgumentList '--reminderstest','D:\a\rp\rem' -PassThru
+          $p = Start-Process -FilePath "D:\a\rp\layout\MustanadHost.exe" -ArgumentList '--reminderstest','D:\a\rp\rem' -PassThru
           $p.WaitForExit(420000) | Out-Null
-          Write-Output ("reminderstest exited=" + $p.HasExited + " code=" + $p.ExitCode)
+          Write-Output ("exited=" + $p.HasExited + " code=" + $p.ExitCode)
           if (Test-Path "D:\a\rp\rem\reminderstest.json") { Get-Content "D:\a\rp\rem\reminderstest.json" -Raw | Write-Output }
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
