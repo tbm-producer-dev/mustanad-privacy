@@ -27,26 +27,26 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path "D:\a\rp" | Out-Null
-          $s = "D:\a\rp\dl.py"
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Dj0ulo/ms-store-download/main/ms_store_download.py" -OutFile $s
-          python -m pip install --quiet requests
-          Set-Location "D:\a\rp"
-          python $s 9NMGFL977ZZW --download "D:\a\rp"
-          $msix = Get-ChildItem "D:\a\rp" -Filter *.msix -Recurse | Select-Object -First 1
-          Expand-Archive -Path $msix.FullName -DestinationPath "D:\a\rp\layout" -Force
           $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"
           New-Item -Path $k -Force | Out-Null
           Set-ItemProperty -Path $k -Name AllowAllTrustedApps -Value 1 -Type DWord
           Set-ItemProperty -Path $k -Name AllowDevelopmentWithoutDevLicense -Value 1 -Type DWord
+          $pk = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Appx"
+          New-Item -Path $pk -Force | Out-Null
+          Set-ItemProperty -Path $pk -Name AllowAllTrustedApps -Value 1 -Type DWord
+          Set-ItemProperty -Path $pk -Name AllowDevelopmentWithoutDevLicense -Value 1 -Type DWord
+          cd $env:GITHUB_WORKSPACE\app
+          python ci/local-prepare.py www-src "D:\a\rp\layout"
+          Get-ChildItem "D:\a\rp\layout" | Select-Object Name | Format-Table -AutoSize | Out-String | Write-Output
           Copy-Item "$env:GITHUB_WORKSPACE\app\out\MustanadHost.exe" "D:\a\rp\layout\MustanadHost.exe" -Force
           Get-ChildItem "$env:GITHUB_WORKSPACE\app\out" -Filter *.dll | ForEach-Object { Copy-Item $_.FullName "D:\a\rp\layout\" -Force }
           Remove-Item -Recurse -Force "D:\a\rp\layout\www" -ErrorAction SilentlyContinue
           Copy-Item -Recurse "$env:GITHUB_WORKSPACE\app\out\www" "D:\a\rp\layout\www"
+          Get-Content "D:\a\rp\layout\AppxManifest.xml" -Raw | Write-Output
           Add-AppxPackage -Register "D:\a\rp\layout\AppxManifest.xml" -ErrorAction Stop
           Start-Sleep -Seconds 3
-          $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
-          Write-Output ("registered Version=" + $inst.Version + " Location=" + $inst.InstallLocation)
+          $inst = Get-AppxPackage | Where-Object { $_.Name -like '*Mustanad*' -or $_.Name -like '*Mohamedfathy*' }
+          foreach ($i in $inst) { Write-Output ("registered " + $i.PackageFullName + " Location=" + $i.InstallLocation) }
 
       - name: run the reminder test from inside the package layout
         shell: pwsh
