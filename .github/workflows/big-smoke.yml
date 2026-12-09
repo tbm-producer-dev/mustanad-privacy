@@ -26,6 +26,8 @@ jobs:
           dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
       - name: 2000 page open close reopen
         shell: pwsh
+        env:
+          MUSTANAD_BIG_CYCLES: '10'
         run: |
           New-Item -ItemType Directory -Force -Path "D:\a\big" | Out-Null
           Copy-Item "app\ci\big2000.pdf" "D:\a\big\big2000.pdf"
