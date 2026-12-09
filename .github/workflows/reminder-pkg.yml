@@ -31,10 +31,6 @@ jobs:
           New-Item -Path $k -Force | Out-Null
           Set-ItemProperty -Path $k -Name AllowAllTrustedApps -Value 1 -Type DWord
           Set-ItemProperty -Path $k -Name AllowDevelopmentWithoutDevLicense -Value 1 -Type DWord
-          $pk = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Appx"
-          New-Item -Path $pk -Force | Out-Null
-          Set-ItemProperty -Path $pk -Name AllowAllTrustedApps -Value 1 -Type DWord
-          Set-ItemProperty -Path $pk -Name AllowDevelopmentWithoutDevLicense -Value 1 -Type DWord
           cd $env:GITHUB_WORKSPACE\app
           python ci/local-prepare.py www-src "D:\a\rp\layout"
           Get-ChildItem "D:\a\rp\layout" | Select-Object Name | Format-Table -AutoSize | Out-String | Write-Output
