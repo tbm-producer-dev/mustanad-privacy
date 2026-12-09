@@ -39,10 +39,10 @@ jobs:
           New-Item -Path $k -Force | Out-Null
           Set-ItemProperty -Path $k -Name AllowAllTrustedApps -Value 1 -Type DWord
           Set-ItemProperty -Path $k -Name AllowDevelopmentWithoutDevLicense -Value 1 -Type DWord
-          Copy-Item "app\out\MustanadHost.exe" "D:\a\rp\layout\MustanadHost.exe" -Force
-          Get-ChildItem "app\out" -Filter *.dll | ForEach-Object { Copy-Item $_.FullName "D:\a\rp\layout\" -Force }
+          Copy-Item "$env:GITHUB_WORKSPACE\app\out\MustanadHost.exe" "D:\a\rp\layout\MustanadHost.exe" -Force
+          Get-ChildItem "$env:GITHUB_WORKSPACE\app\out" -Filter *.dll | ForEach-Object { Copy-Item $_.FullName "D:\a\rp\layout\" -Force }
           Remove-Item -Recurse -Force "D:\a\rp\layout\www" -ErrorAction SilentlyContinue
-          Copy-Item -Recurse "app\out\www" "D:\a\rp\layout\www"
+          Copy-Item -Recurse "$env:GITHUB_WORKSPACE\app\out\www" "D:\a\rp\layout\www"
           Add-AppxPackage -Register "D:\a\rp\layout\AppxManifest.xml" -ErrorAction Stop
           Start-Sleep -Seconds 3
           $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
