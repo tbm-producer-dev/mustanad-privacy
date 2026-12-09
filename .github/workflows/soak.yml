@@ -1,0 +1,56 @@
+name: soak
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref: { description: 'app repo ref', required: true, default: 'feat/1.4.30.1' }
+      minutes: { description: 'session length in minutes', required: true, default: '65' }
+jobs:
+  soak:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPO }}
+          token: ${{ secrets.APP_TOKEN }}
+          ref: ${{ inputs.app_ref }}
+          path: app
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: build the host and the plain www the harness drives
+        shell: pwsh
+        run: |
+          cd app
+          if (Test-Path out\www) { Remove-Item -Recurse -Force out\www }
+          Copy-Item -Recurse www-src out\www
+          python ci/bake-plain.py out\www
+          dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
+          Write-Output ("host exe bytes=" + (Get-Item out\MustanadHost.exe).Length)
+      - name: session - one continuous run, restarted if the app dies
+        shell: pwsh
+        run: |
+          $dir = "D:\a\soak"; New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item app\ci\sample.pdf "$dir\sample.pdf" -Force
+          $total = [int]"${{ inputs.minutes }}"
+          $started = Get-Date
+          $run = 0
+          while (((Get-Date) - $started).TotalMinutes -lt $total) {
+            $run++
+            $left = [math]::Max(1, [int]($total - ((Get-Date) - $started).TotalMinutes))
+            Write-Output ("run $run starting with $left minutes left")
+            $p = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--soak', $dir, "$left" -PassThru
+            $p.WaitForExit() | Out-Null
+            Write-Output ("run $run exited code=" + $p.ExitCode + " at " + (Get-Date -Format o))
+            Add-Content -Path "$dir\restarts.txt" -Value ("run $run exit=" + $p.ExitCode + " at " + (Get-Date -Format o))
+            if (Test-Path "$dir\soak-alert.txt") { Write-Output (Get-Content "$dir\soak-alert.txt" -Raw); break }
+            if ($p.ExitCode -eq 0) { break }
+          }
+          Write-Output ("session wall clock minutes=" + [math]::Round(((Get-Date) - $started).TotalMinutes,1))
+          if (Test-Path "$dir\soak.json") { Write-Output ("soak.json bytes=" + (Get-Item "$dir\soak.json").Length) }
+          if (Test-Path "$dir\soak-alert.txt") { throw ("stopped early: " + (Get-Content "$dir\soak-alert.txt" -Raw)) }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: soak
+          path: D:/a/soak/**
