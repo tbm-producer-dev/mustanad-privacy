@@ -52,6 +52,15 @@ jobs:
           if (Test-Path "fatal.txt") { Write-Output "--- fatal(cwd) ---"; Get-Content "fatal.txt" }
           if (Test-Path out.log) { Write-Output "--- stdout ---"; Get-Content out.log -Tail 30 }
           if (Test-Path err.log) { Write-Output "--- stderr ---"; Get-Content err.log -Tail 30 }
+      - name: host selftest
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\a\selftest" | Out-Null
+          $q = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--selftest','D:\a\selftest' -PassThru
+          $q.WaitForExit(180000) | Out-Null
+          Write-Output ("selftest exited=" + $q.HasExited + " code=" + $q.ExitCode)
+          Get-ChildItem -Recurse "D:\a\selftest" | Select-Object FullName,Length | Format-Table | Out-String | Write-Output
+          if (Test-Path "D:\a\selftest\diag.json") { Get-Content "D:\a\selftest\diag.json" -Raw | Write-Output }
       - uses: actions/upload-artifact@v4
         with:
           name: shot
@@ -59,3 +68,4 @@ jobs:
             screen.png
             out.log
             err.log
+            D:/a/selftest/**
