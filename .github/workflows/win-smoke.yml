@@ -77,6 +77,7 @@ jobs:
           $q = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--selftest','D:\a\selftest' -PassThru
           $q.WaitForExit(180000) | Out-Null
           Write-Output ("selftest exited=" + $q.HasExited + " code=" + $q.ExitCode)
+          if ($q.ExitCode -ne 0) { throw ("selftest failed, exit code " + $q.ExitCode) }
           if (Test-Path "D:\a\selftest\diag.json") { Get-Content "D:\a\selftest\diag.json" -Raw | Write-Output }
       - name: large file test (2000 pages)
         if: ${{ inputs.app_ref == 'main' }}
@@ -107,6 +108,7 @@ jobs:
           $s = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--shots','D:\a\shots','--lang','ar','--doc','D:\a\test.pdf' -PassThru
           $s.WaitForExit(240000) | Out-Null
           Write-Output ("shots exited=" + $s.HasExited + " code=" + $s.ExitCode)
+          if ($s.ExitCode -ne 0) { throw ("shots failed, exit code " + $s.ExitCode) }
           Get-ChildItem "D:\a\shots" | Select-Object Name,Length | Format-Table | Out-String | Write-Output
           if (Test-Path "D:\a\shots\screens-ar.txt") { Get-Content "D:\a\shots\screens-ar.txt" | Write-Output }
       - uses: actions/upload-artifact@v4
