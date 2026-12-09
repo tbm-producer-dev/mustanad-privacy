@@ -42,14 +42,9 @@ jobs:
           ls -l www-src/app.js
           grep -c structuredClone www-src/app.js || true
 
-      - name: obfuscate (same settings and seed as ci/local-build.sh)
+      - name: check the bundle
         run: |
           cd app
-          npx --yes javascript-obfuscator www-src/app.js --output www-src/app.js --compact true \
-            --identifier-names-generator hexadecimal --rename-globals false --string-array true \
-            --string-array-threshold 0.75 --string-array-encoding base64 --control-flow-flattening true \
-            --control-flow-flattening-threshold 0.75 --dead-code-injection false --self-defending false \
-            --simplify true --split-strings false --transform-object-keys false --seed 20261208
           node --check www-src/app.js && echo "syntax ok"
           python3 -c "import hashlib,pathlib;d=pathlib.Path('www-src/app.js').read_bytes();print('app.js bytes',len(d),'sha256',hashlib.sha256(d).hexdigest())"
 
