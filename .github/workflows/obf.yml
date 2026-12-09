@@ -1,0 +1,26 @@
+name: obf
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref: { description: 'app repo ref', required: true, default: 'feat/1.4.30.1' }
+jobs:
+  obf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPO }}
+          token: ${{ secrets.APP_TOKEN }}
+          ref: ${{ inputs.app_ref }}
+          path: app
+      - name: obfuscate with the shipping flags
+        run: |
+          cd app
+          npx --yes javascript-obfuscator@5.11.0 www-src/app.js --output "$GITHUB_WORKSPACE/app.obf.js" --compact true --identifier-names-generator hexadecimal --rename-globals false --string-array true --string-array-threshold 0.75 --string-array-encoding base64 --control-flow-flattening true --control-flow-flattening-threshold 0.75 --dead-code-injection false --self-defending false --simplify true --split-strings false --transform-object-keys false --seed 20261208
+          node --check "$GITHUB_WORKSPACE/app.obf.js"
+          ls -l "$GITHUB_WORKSPACE/app.obf.js"
+          sha256sum "$GITHUB_WORKSPACE/app.obf.js"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-obf
+          path: ${{ github.workspace }}/app.obf.js
