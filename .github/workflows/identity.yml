@@ -39,9 +39,8 @@ jobs:
           $m = $m -replace 'Version="[^"]+"', 'Version="1.4.31.0"'
           Set-Content -Path "$lay\AppxManifest.xml" -Value $m -Encoding UTF8
           Write-Output ($m.Substring(0, [Math]::Min(400, $m.Length)))
-          $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Directory | Sort-Object Name -Descending | Select-Object -First 1
-          $makeappx = Join-Path $sdk.FullName 'x64\makeappx.exe'
-          $signtool = Join-Path $sdk.FullName 'x64\signtool.exe'
+          $makeappx = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter makeappx.exe | Where-Object { $_.FullName -like '*\x64\*' } | Select-Object -First 1).FullName
+          $signtool = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe | Where-Object { $_.FullName -like '*\x64\*' } | Select-Object -First 1).FullName
           Write-Output ("makeappx=" + $makeappx + " exists=" + (Test-Path $makeappx))
           & $makeappx pack /d $lay /p D:\a\id\MustanadPro.msix /nv
           if ($LASTEXITCODE -ne 0) { throw "makeappx failed $LASTEXITCODE" }
@@ -53,7 +52,6 @@ jobs:
           Export-PfxCertificate -Cert $cert -FilePath D:\a\id\runner.pfx -Password $pw | Out-Null
           & $signtool sign /fd SHA256 /f D:\a\id\runner.pfx /p runneronly D:\a\id\MustanadPro.msix
           if ($LASTEXITCODE -ne 0) { throw "signtool failed $LASTEXITCODE" }
-          Import-Certificate -FilePath (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2('D:\a\id\runner.pfx','runneronly')).Subject -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' -ErrorAction SilentlyContinue | Out-Null
           $cer = Export-Certificate -Cert $cert -FilePath D:\a\id\runner.cer
           Import-Certificate -FilePath D:\a\id\runner.cer -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
           Remove-Item D:\a\id\runner.pfx -Force
