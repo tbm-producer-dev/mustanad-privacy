@@ -76,6 +76,25 @@ jobs:
           $q.WaitForExit(180000) | Out-Null
           Write-Output ("selftest exited=" + $q.HasExited + " code=" + $q.ExitCode)
           if (Test-Path "D:\a\selftest\diag.json") { Get-Content "D:\a\selftest\diag.json" -Raw | Write-Output }
+      - name: large file test (2000 pages)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\a\big" | Out-Null
+          Copy-Item app\ci\big2000.pdf "D:\a\big\big2000.pdf" -Force
+          Copy-Item app\ci\sample.pdf "D:\a\big\sample.pdf" -Force
+          Write-Output ("big2000 bytes=" + (Get-Item "D:\a\big\big2000.pdf").Length)
+          $b = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--bigtest','D:\a\big' -PassThru
+          $b.WaitForExit(300000) | Out-Null
+          Write-Output ("bigtest exited=" + $b.HasExited + " code=" + $b.ExitCode)
+          if (Test-Path "D:\a\big\bigtest.json") { Get-Content "D:\a\big\bigtest.json" -Raw | Write-Output }
+      - name: trial clock test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\a\trial" | Out-Null
+          $t = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--trialtest','D:\a\trial' -PassThru
+          $t.WaitForExit(240000) | Out-Null
+          Write-Output ("trialtest exited=" + $t.HasExited + " code=" + $t.ExitCode)
+          if (Test-Path "D:\a\trial\trialtest.json") { Get-Content "D:\a\trial\trialtest.json" -Raw | Write-Output }
       - name: tool screenshots
         shell: pwsh
         run: |
@@ -93,3 +112,5 @@ jobs:
             screen.png
             D:/a/selftest/**
             D:/a/shots/**
+            D:/a/big/**
+            D:/a/trial/**
