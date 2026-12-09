@@ -45,27 +45,27 @@ jobs:
           $stor  = (& $rel ($all | Where-Object { $_.Name -like 'StoreLogo*' }       | Select-Object -First 1))
           Write-Output ("logos: sq150=$sq150 sq44=$sq44 store=$stor")
           $mf = @'
-<?xml version="1.0" encoding="utf-8"?>
-<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap">
-  <Identity Name="MustanadPro.Test" Publisher="CN=MustanadTest" Version="1.4.30.1.0" ProcessorArchitecture="x64" />
-  <Properties>
-    <DisplayName>Mustanad Pro Test</DisplayName>
-    <PublisherDisplayName>Mustanad</PublisherDisplayName>
-    <Logo>__STORE__</Logo>
-  </Properties>
-  <Dependencies>
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" />
-  </Dependencies>
-  <Resources>
-    <Resource Language="en-us" />
-  </Resources>
-  <Applications>
-    <Application Id="App" Executable="MustanadHost.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="Mustanad Pro Test" Description="Mustanad Pro Test" BackgroundColor="transparent" Square150x150Logo="__SQ150__" Square44x44Logo="__SQ44__" />
-    </Application>
-  </Applications>
-</Package>
-'@
+          <?xml version="1.0" encoding="utf-8"?>
+          <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap">
+          <Identity Name="MustanadPro.Test" Publisher="CN=MustanadTest" Version="1.4.30.1.0" ProcessorArchitecture="x64" />
+          <Properties>
+          <DisplayName>Mustanad Pro Test</DisplayName>
+          <PublisherDisplayName>Mustanad</PublisherDisplayName>
+          <Logo>__STORE__</Logo>
+          </Properties>
+          <Dependencies>
+          <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" />
+          </Dependencies>
+          <Resources>
+          <Resource Language="en-us" />
+          </Resources>
+          <Applications>
+          <Application Id="App" Executable="MustanadHost.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap:VisualElements DisplayName="Mustanad Pro Test" Description="Mustanad Pro Test" BackgroundColor="transparent" Square150x150Logo="__SQ150__" Square44x44Logo="__SQ44__" />
+          </Application>
+          </Applications>
+          </Package>
+          '@
           $mf = $mf.Replace('__STORE__', $stor).Replace('__SQ150__', $sq150).Replace('__SQ44__', $sq44)
           Set-Content -Path "$lay\AppxManifest.xml" -Value $mf -Encoding UTF8
           Get-Content "$lay\AppxManifest.xml" -Raw | Write-Output
