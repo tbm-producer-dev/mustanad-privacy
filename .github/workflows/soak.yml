@@ -28,6 +28,17 @@ jobs:
           python ci/bake-plain.py out\www
           dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
           Write-Output ("host exe bytes=" + (Get-Item out\MustanadHost.exe).Length)
+      - name: screen 1920x1080
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          Write-Output ("before: " + [System.Windows.Forms.Screen]::PrimaryScreen.Bounds)
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop; Write-Output "Set-DisplayResolution ok" }
+          catch { Write-Output ("Set-DisplayResolution failed: " + $_.Exception.Message) }
+          Start-Sleep -Seconds 2
+          Add-Type -AssemblyName System.Windows.Forms
+          Write-Output ("after: " + [System.Windows.Forms.Screen]::PrimaryScreen.Bounds)
+          Get-CimInstance Win32_VideoController | Select-Object -First 1 CurrentHorizontalResolution,CurrentVerticalResolution,VideoModeDescription | Format-List
       - name: session - one continuous run, restarted if the app dies
         shell: pwsh
         run: |
