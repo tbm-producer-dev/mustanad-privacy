@@ -29,7 +29,7 @@ jobs:
           Write-Output ("sha256: " + (Get-FileHash $msix.FullName -Algorithm SHA256).Hash.ToLower())
           Expand-Archive -Path $msix.FullName -DestinationPath "D:\\a\\pg\\x" -Force
           Get-ChildItem "D:\\a\\pg\\x\\www" -Name | ForEach-Object { Write-Output ("published www: " + $_) }
-          Copy-Item app\\ci\\sample.pdf "D:\\a\\pg\\sample.pdf" -Force
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE "app\\ci\\sample.pdf") "D:\\a\\pg\\sample.pdf" -Force
 
       - name: seal the published page code and bake the table
         shell: pwsh
