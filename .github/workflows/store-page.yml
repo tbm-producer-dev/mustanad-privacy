@@ -1,0 +1,59 @@
+name: store-page
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref: { description: 'app repo ref for the harness', required: false, default: 'feat/1.4.30.1' }
+jobs:
+  page:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPO }}
+          token: ${{ secrets.APP_TOKEN }}
+          path: app
+          ref: ${{ inputs.app_ref }}
+
+      - name: download and unpack the published package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path "D:\\a\\pg" | Out-Null
+          $s = "D:\\a\\pg\\dl.py"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Dj0ulo/ms-store-download/main/ms_store_download.py" -OutFile $s
+          python -m pip install --quiet requests
+          Set-Location "D:\\a\\pg"
+          python $s 9NMGFL977ZZW --download "D:\\a\\pg"
+          $msix = Get-ChildItem "D:\\a\\pg" -Filter *.msix -Recurse | Select-Object -First 1
+          Write-Output ("package: " + $msix.Name + " bytes=" + $msix.Length)
+          Write-Output ("sha256: " + (Get-FileHash $msix.FullName -Algorithm SHA256).Hash.ToLower())
+          Expand-Archive -Path $msix.FullName -DestinationPath "D:\\a\\pg\\x" -Force
+          Get-ChildItem "D:\\a\\pg\\x\\www" -Name | ForEach-Object { Write-Output ("published www: " + $_) }
+          Copy-Item app\\ci\\sample.pdf "D:\\a\\pg\\sample.pdf" -Force
+
+      - name: seal the published page code and bake the table
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location app
+          python ci/local-prepare.py "D:\\a\\pg\\x\\www" "D:\\a\\pg\\stage"
+          dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
+          if (Test-Path out\\www) { Remove-Item -Recurse -Force out\\www }
+          Copy-Item -Recurse "D:\\a\\pg\\stage" out\\www
+          Write-Output ("published app.js sha256: " + (Get-FileHash "D:\\a\\pg\\x\\www\\app.js" -Algorithm SHA256).Hash.ToLower())
+
+      - name: read the published subscription screen
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\\a\\pg\\shots" | Out-Null
+          $p = Start-Process -FilePath "app\\out\\MustanadHost.exe" -ArgumentList '--acttest','D:\\a\\pg\\shots','NONE' -PassThru
+          $p.WaitForExit(420000) | Out-Null
+          Write-Output ("acttest exited=" + $p.HasExited + " code=" + $p.ExitCode)
+          if (Test-Path "D:\\a\\pg\\shots\\acttest.json") { Get-Content "D:\\a\\pg\\shots\\acttest.json" -Raw | Write-Output }
+          if (Test-Path "D:\\a\\pg\\shots\\acttest-fail.txt") { Get-Content "D:\\a\\pg\\shots\\acttest-fail.txt" -Raw | Write-Output }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: store-page
+          path: D:/a/pg/shots/**
