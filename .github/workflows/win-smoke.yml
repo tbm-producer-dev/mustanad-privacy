@@ -48,6 +48,8 @@ jobs:
           $bmp.Save("$PWD\screen.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Write-Output ("alive=" + (-not $p.HasExited) + " shot=" + (Test-Path screen.png))
           if ($p.HasExited) { Write-Output ("exitcode=" + $p.ExitCode) }
+          if (Test-Path "app\out\fatal.txt") { Write-Output "--- fatal ---"; Get-Content "app\out\fatal.txt" }
+          if (Test-Path "fatal.txt") { Write-Output "--- fatal(cwd) ---"; Get-Content "fatal.txt" }
           if (Test-Path out.log) { Write-Output "--- stdout ---"; Get-Content out.log -Tail 30 }
           if (Test-Path err.log) { Write-Output "--- stderr ---"; Get-Content err.log -Tail 30 }
       - uses: actions/upload-artifact@v4
