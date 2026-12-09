@@ -37,10 +37,11 @@ jobs:
 
       - name: boot the emulator
         run: |
-          echo "no" | avdmanager create avd -n test30 -k "system-images;android-30;default;x86_64" -d pixel_2 --force
-          nohup emulator -avd test30 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > /tmp/emu.log 2>&1 &
-          adb wait-for-device
-          for i in $(seq 1 90); do b=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r'); [ "$b" = "1" ] && break; sleep 3; done
+          AVDM=$(ls $ANDROID_HOME/cmdline-tools/*/bin/avdmanager | head -1)
+          echo "no" | "$AVDM" create avd -n test30 -k "system-images;android-30;default;x86_64" -d pixel_2 --force
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test30 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > /tmp/emu.log 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          for i in $(seq 1 90); do b=$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r'); [ "$b" = "1" ] && break; sleep 3; done
           echo "boot_completed=$b"
           adb shell settings put global window_animation_scale 0 || true
           adb devices
