@@ -38,12 +38,15 @@ jobs:
           Remove-Item -Recurse -Force "D:\a\rp\layout\www" -ErrorAction SilentlyContinue
           Copy-Item -Recurse "$env:GITHUB_WORKSPACE\app\out\www" "D:\a\rp\layout\www"
           $lay = "D:\a\rp\layout"
-          $all = Get-ChildItem -Recurse -File $lay\assets
-          $rel = { param($f) $f.FullName.Substring($lay.Length+1).Replace('\','/') }
-          $sq150 = (& $rel ($all | Where-Object { $_.Name -like 'Square150x150Logo*' } | Select-Object -First 1))
-          $sq44  = (& $rel ($all | Where-Object { $_.Name -like 'Square44x44Logo*' }  | Select-Object -First 1))
-          $stor  = (& $rel ($all | Where-Object { $_.Name -like 'StoreLogo*' }       | Select-Object -First 1))
-          Write-Output ("logos: sq150=$sq150 sq44=$sq44 store=$stor")
+          Add-Type -AssemblyName System.Drawing
+          $bmp = New-Object System.Drawing.Bitmap 300, 300
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.Clear([System.Drawing.Color]::FromArgb(255, 24, 90, 157))
+          $g.DrawString('M', (New-Object System.Drawing.Font('Segoe UI', 120)), [System.Drawing.Brushes]::White, 90, 70)
+          $bmp.Save("$lay\\testlogo.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose()
+          $sq150 = 'testlogo.png'; $sq44 = 'testlogo.png'; $stor = 'testlogo.png'
+          Write-Output ("logo written: " + (Get-Item "$lay\\testlogo.png").Length + " bytes")
           $mf = @'
           <?xml version="1.0" encoding="utf-8"?>
           <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap">
