@@ -32,7 +32,7 @@ jobs:
       - name: build unsigned apk
         run: |
           cd app
-          bash ci/build-unsigned-apk.sh 2>&1 | tail -20
+          GITHUB_WORKSPACE=$PWD bash ci/build-unsigned-apk.sh 2>&1 | tail -20
           ls -l dist/*.apk
 
       - name: enable kvm
@@ -52,7 +52,7 @@ jobs:
           script: |
             set -x
             cd app
-            bash ci/sign-for-emulator.sh 2>&1 | tail -5 || true
+            GITHUB_WORKSPACE=$PWD bash ci/sign-for-emulator.sh 2>&1 | tail -5 || true
             ls -l dist/emulator/*.apk
             APK=$(ls dist/emulator/*.apk | head -1)
             adb install -r -g "$APK"
