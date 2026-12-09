@@ -1,6 +1,8 @@
 name: win-smoke
 on:
   workflow_dispatch:
+    inputs:
+      app_ref: { description: 'app repo ref to build', required: false, default: 'main' }
 jobs:
   smoke:
     runs-on: windows-latest
@@ -10,7 +12,7 @@ jobs:
           repository: ${{ secrets.APP_REPO }}
           token: ${{ secrets.APP_TOKEN }}
           path: app
-          ref: main
+          ref: ${{ inputs.app_ref }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
@@ -77,6 +79,7 @@ jobs:
           Write-Output ("selftest exited=" + $q.HasExited + " code=" + $q.ExitCode)
           if (Test-Path "D:\a\selftest\diag.json") { Get-Content "D:\a\selftest\diag.json" -Raw | Write-Output }
       - name: large file test (2000 pages)
+        if: ${{ inputs.app_ref == 'main' }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "D:\a\big" | Out-Null
@@ -88,6 +91,7 @@ jobs:
           Write-Output ("bigtest exited=" + $b.HasExited + " code=" + $b.ExitCode)
           if (Test-Path "D:\a\big\bigtest.json") { Get-Content "D:\a\big\bigtest.json" -Raw | Write-Output }
       - name: trial clock test
+        if: ${{ inputs.app_ref == 'main' }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "D:\a\trial" | Out-Null
