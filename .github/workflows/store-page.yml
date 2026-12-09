@@ -31,6 +31,20 @@ jobs:
           Get-ChildItem "D:\\a\\pg\\x\\www" -Name | ForEach-Object { Write-Output ("published www: " + $_) }
           Copy-Item (Join-Path $env:GITHUB_WORKSPACE "app\\ci\\sample.pdf") "D:\\a\\pg\\sample.pdf" -Force
 
+      - name: read the price strings and the subscribe button out of the published page
+        shell: pwsh
+        run: |
+          $js = Get-Content "D:\\a\\pg\\x\\www\\app.js" -Raw
+          Write-Output ("published app.js length: " + $js.Length)
+          foreach ($pat in @('EGP','\\u062C\\u0646\\u064A\\u0647','\\u062F\\u0648\\u0644\\u0627\\u0631','2,700','2700','500','60 ')) {
+            $c = ([regex]::Matches($js, [regex]::Escape($pat))).Count
+            Write-Output ("count of " + $pat + " = " + $c)
+          }
+          foreach ($m in [regex]::Matches($js, '.{40}EGP.{40}')) { Write-Output ("ctx: " + $m.Value) }
+          foreach ($id in @('trialBuy','btnSub','trialSub','payBuy','trialPlan','payPrice','paySoon','trialKey','firstCountry')) {
+            Write-Output ("id " + $id + " present: " + $js.Contains($id))
+          }
+
       - name: seal the published page code and bake the table
         shell: pwsh
         run: |
