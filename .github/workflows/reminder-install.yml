@@ -1,0 +1,27 @@
+name: reminder-install
+on:
+  workflow_dispatch:
+jobs:
+  install:
+    runs-on: windows-latest
+    steps:
+      - name: download the published package and install it for real
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path "D:\a\rp" | Out-Null
+          $s = "D:\a\rp\dl.py"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Dj0ulo/ms-store-download/main/ms_store_download.py" -OutFile $s
+          python -m pip install --quiet requests
+          Set-Location "D:\a\rp"
+          python $s 9NMGFL977ZZW --download "D:\a\rp"
+          $msix = Get-ChildItem "D:\a\rp" -Filter *.msix -Recurse | Select-Object -First 1
+          Write-Output ("msix: " + $msix.FullName + " " + $msix.Length)
+          $sig = Get-AuthenticodeSignature $msix.FullName
+          Write-Output ("signature: " + $sig.Status + " subject=" + $sig.SignerCertificate.Subject)
+          try { Add-AppxPackage -Path $msix.FullName -ErrorAction Stop; Write-Output "installed" } catch { Write-Output ("install failed: " + $_.Exception.Message) }
+          Start-Sleep -Seconds 5
+          Write-Output "== installed package"
+          Get-AppxPackage | Where-Object { $_.Name -like '*Mustanad*' -or $_.Name -like '*Mohamedfathy*' } | Select-Object PackageFullName,Status,SignatureKind | Format-List | Out-String | Write-Output
+          Write-Output "== Get-StartApps"
+          Get-StartApps | Where-Object { $_.Name -like '*Mustanad*' -or $_.AppID -like '*Mustanad*' } | Format-Table -AutoSize | Out-String | Write-Output
