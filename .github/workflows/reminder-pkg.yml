@@ -87,24 +87,28 @@ jobs:
           New-Item -ItemType Directory -Force -Path $md | Out-Null
           Set-Content -Path (Join-Path $md "test-mode.txt") -Value @("reminderstest", "D:\a\rp\rem") -Encoding UTF8
           Get-Content (Join-Path $md "test-mode.txt") | Write-Output
-          $pn = "HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications"
-          New-Item -Path $pn -Force | Out-Null
-          Set-ItemProperty -Path $pn -Name ToastEnabled -Value 1 -Type DWord
-          $ns = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings"
-          New-Item -Path $ns -Force | Out-Null
-          Set-ItemProperty -Path $ns -Name NOC_GLOBAL_SETTING_TOASTS_ENABLED -Value 1 -Type DWord
-          Set-ItemProperty -Path $ns -Name NOC_GLOBAL_SETTING_TOASTS_ENABLED_ON_LOCK_SCREEN -Value 1 -Type DWord
-          $qh = "HKCU:\Software\Microsoft\Windows\CurrentVersion\QuietHours"
-          New-Item -Path $qh -Force | Out-Null
-          Set-ItemProperty -Path $qh -Name Enabled -Value 0 -Type DWord
-          Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings" -Name "NOC_GLOBAL_SETTING_ALLOW_NOTIFICATION_SOUND" -Value 1 -Type DWord
+          $writes = @(
+            @("HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled"),
+            @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings", "NOC_GLOBAL_SETTING_TOASTS_ENABLED"),
+            @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings", "NOC_GLOBAL_SETTING_TOASTS_ENABLED_ON_LOCK_SCREEN"),
+            @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings", "NOC_GLOBAL_SETTING_ALLOW_NOTIFICATION_SOUND")
+          )
+          foreach ($w in $writes) {
+            try {
+              if (-not (Test-Path $w[0])) { New-Item -Path $w[0] -Force | Out-Null }
+              Set-ItemProperty -Path $w[0] -Name $w[1] -Value 1 -Type DWord -ErrorAction Stop
+              Write-Output ("reg ok " + $w[0] + " " + $w[1])
+            } catch { Write-Output ("reg skipped " + $w[1] + ": " + $_.Exception.Message) }
+          }
           $pfn = (Get-AppxPackage | Where-Object { $_.Name -like '*Mustanad*' }).PackageFamilyName
           Write-Output ("PFN=" + $pfn)
-          $app = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\" + $pfn + "!App"
-          New-Item -Path $app -Force | Out-Null
-          Set-ItemProperty -Path $app -Name Enabled -Value 1 -Type DWord
-          Set-ItemProperty -Path $app -Name ShowInActionCenter -Value 1 -Type DWord
-          Get-ItemProperty -Path $app | Format-List | Out-String | Write-Output
+          try {
+            $app = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\" + $pfn + "!App"
+            New-Item -Path $app -Force | Out-Null
+            Set-ItemProperty -Path $app -Name Enabled -Value 1 -Type DWord -ErrorAction Stop
+            Set-ItemProperty -Path $app -Name ShowInActionCenter -Value 1 -Type DWord -ErrorAction Stop
+            Write-Output "app notification setting enabled"
+          } catch { Write-Output ("app setting skipped: " + $_.Exception.Message) }
           Start-Process "explorer.exe" -ArgumentList ("shell:AppsFolder\" + $pfn + "!App")
           $out = "D:\a\rp\rem\reminderstest.json"
           for ($i=0; $i -lt 40; $i++) { if (Test-Path $out) { break }; Start-Sleep -Seconds 5 }
