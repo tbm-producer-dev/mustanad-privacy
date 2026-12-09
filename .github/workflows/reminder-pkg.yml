@@ -125,6 +125,25 @@ jobs:
           $bmp.Save("D:\a\rp\rem\desktop-after.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Write-Output "desktop shot taken"
 
+      - name: notification surface diagnostics
+        if: always()
+        shell: pwsh
+        run: |
+          Write-Output "== Get-StartApps"
+          (Get-StartApps | Where-Object { $_.Name -like '*Mustanad*' -or $_.AppID -like '*Mustanad*' } | Format-Table -AutoSize | Out-String)
+          Write-Output "== app notification registry"
+          $pfn = (Get-AppxPackage | Where-Object { $_.Name -like '*Mustanad*' }).PackageFamilyName
+          $app = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\" + $pfn + "!App"
+          if (Test-Path $app) { Get-ItemProperty $app | Format-List | Out-String } else { Write-Output "no per-app key at $app" }
+          Write-Output "== global toast settings"
+          Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings" | Select-Object NOC_GLOBAL_SETTING_TOASTS_ENABLED,NOC_GLOBAL_SETTING_TOASTS_ENABLED_ON_LOCK_SCREEN | Format-List | Out-String
+          Write-Output "== quiet hours"
+          if (Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\QuietHours") { Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\QuietHours" | Format-List | Out-String }
+          Write-Output "== push service"
+          Get-Service WpnUserService* -ErrorAction SilentlyContinue | Select-Object Name,Status | Format-Table | Out-String
+          Write-Output "== package"
+          Get-AppxPackage | Where-Object { $_.Name -like '*Mustanad*' } | Select-Object PackageFullName,Status,InstallLocation | Format-List | Out-String
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
