@@ -52,6 +52,8 @@ jobs:
             $left = [math]::Max(1, [int]($total - ((Get-Date) - $started).TotalMinutes))
             Write-Output ("run $run starting with $left minutes left")
             if ("${{ inputs.only }}" -ne "") { $env:SOAK_ONLY = "${{ inputs.only }}" } else { Remove-Item Env:SOAK_ONLY -ErrorAction SilentlyContinue }
+            $env:MP_TEST_DL = "$dir\print"
+            New-Item -ItemType Directory -Force -Path "$dir\print" | Out-Null
             $p = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--soak', $dir, "$left" -PassThru
             $p.WaitForExit() | Out-Null
             Write-Output ("run $run exited code=" + $p.ExitCode + " at " + (Get-Date -Format o))
