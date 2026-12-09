@@ -1,0 +1,17 @@
+name: tools-check
+on:
+  workflow_dispatch:
+jobs:
+  c:
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: |
+          python --version
+          python -c "import importlib.util as u; print('pywinauto:', bool(u.find_spec('pywinauto')))"
+          python -c "import importlib.util as u; print('pypdf:', bool(u.find_spec('pypdf')))"
+          $q = Get-Command qpdf -ErrorAction SilentlyContinue
+          if ($q) { Write-Output ("qpdf: " + $q.Source) } else { Write-Output "qpdf: missing" }
+          $p = Get-Command pdftotext -ErrorAction SilentlyContinue
+          if ($p) { Write-Output ("pdftotext: " + $p.Source) } else { Write-Output "pdftotext: missing" }
+          Get-Printer | Select-Object -ExpandProperty Name
