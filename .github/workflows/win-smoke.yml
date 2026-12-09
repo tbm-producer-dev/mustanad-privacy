@@ -22,10 +22,22 @@ jobs:
           if (Test-Path out\www) { Remove-Item -Recurse -Force out\www }
           Copy-Item -Recurse www-src out\www
           Get-ChildItem out | Select-Object -First 6 Name,Length | Format-Table | Out-String | Write-Output
+      - name: webview2 runtime
+        shell: pwsh
+        run: |
+          $k='HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $has = Test-Path $k
+          Write-Output "webview2 installed before: $has"
+          if (-not $has) {
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile wv2.exe
+            Start-Process .\wv2.exe -ArgumentList '/silent','/install' -Wait
+            Start-Sleep -Seconds 10
+            Write-Output ("webview2 installed after: " + (Test-Path $k))
+          }
       - name: run and screenshot
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "app\out\MustanadHost.exe" -PassThru
+          $p = Start-Process -FilePath "app\out\MustanadHost.exe" -PassThru -RedirectStandardOutput "out.log" -RedirectStandardError "err.log"
           Start-Sleep -Seconds 30
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
@@ -35,7 +47,13 @@ jobs:
           $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $bmp.Save("$PWD\screen.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Write-Output ("alive=" + (-not $p.HasExited) + " shot=" + (Test-Path screen.png))
+          if ($p.HasExited) { Write-Output ("exitcode=" + $p.ExitCode) }
+          if (Test-Path out.log) { Write-Output "--- stdout ---"; Get-Content out.log -Tail 30 }
+          if (Test-Path err.log) { Write-Output "--- stderr ---"; Get-Content err.log -Tail 30 }
       - uses: actions/upload-artifact@v4
         with:
           name: shot
-          path: screen.png
+          path: |
+            screen.png
+            out.log
+            err.log
