@@ -6,6 +6,9 @@ on:
 jobs:
   intent:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,68 +20,56 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
 
-      - name: install sdk pieces
+      - name: sdk pieces and emulator
         run: |
-          export ANDROID_HOME=/usr/local/lib/android/sdk
-          export ANDROID_SDK_ROOT=$ANDROID_HOME
-          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
-          SDKM=$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
-          echo "sdkmanager=$SDKM"
+          SDKM=$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | head -1)
           yes | "$SDKM" --licenses >/dev/null 2>&1 || true
-          "$SDKM" --install "platforms;android-33" "build-tools;33.0.2" "platform-tools" 2>&1 | tail -3
-          ls $ANDROID_HOME/platforms $ANDROID_HOME/build-tools
+          "$SDKM" --install "platforms;android-33" "build-tools;33.0.2" "platform-tools" "emulator" "system-images;android-30;default;x86_64" 2>&1 | tail -2
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+          echo "$ANDROID_HOME/emulator" >> $GITHUB_PATH
 
-      - name: build unsigned apk
+      - name: build and sign the apk for the emulator
         run: |
-          cd app
-          GITHUB_WORKSPACE=$PWD bash ci/build-unsigned-apk.sh 2>&1 | tail -20
-          ls -l dist/*.apk
+          cd "$GITHUB_WORKSPACE/app"
+          GITHUB_WORKSPACE=$PWD bash ci/build-unsigned-apk.sh 2>&1 | tail -6
+          GITHUB_WORKSPACE=$PWD bash ci/sign-for-emulator.sh 2>&1 | tail -6
+          ls -l dist/emulator/
 
-      - name: enable kvm
+      - name: boot the emulator
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          echo "no" | avdmanager create avd -n test30 -k "system-images;android-30;default;x86_64" -d pixel_2 --force
+          nohup emulator -avd test30 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > /tmp/emu.log 2>&1 &
+          adb wait-for-device
+          for i in $(seq 1 90); do b=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r'); [ "$b" = "1" ] && break; sleep 3; done
+          echo "boot_completed=$b"
+          adb shell settings put global window_animation_scale 0 || true
+          adb devices
 
-      - name: two-case intent test on the emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 30
-          target: default
-          arch: x86_64
-          force-avd-creation: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          disable-animations: true
-          script: |
-            set -x
-            echo "cwd=$(pwd)"; ls
-            APP=$(find / -maxdepth 6 -type d -name app -path '*mustanad*' 2>/dev/null | head -1)
-            echo "APP=$APP"
-            cd "$APP"
-            ls ci | head
-            GITHUB_WORKSPACE=$PWD bash ci/sign-for-emulator.sh 2>&1 | tail -5 || true
-            ls -l dist/emulator/*.apk
-            APK=$(ls dist/emulator/*.apk | head -1)
-            adb install -r -g "$APK"
-            adb shell mkdir -p /sdcard/Download
-            printf '%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length 60>>stream\nBT /F1 24 Tf 60 760 Td (Case A cold start) Tj ET\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n' > /tmp/a.pdf
-            adb push /tmp/a.pdf /sdcard/Download/case-a.pdf
-            adb shell am force-stop app.arabicpdf
-            adb logcat -c
-            adb shell am start -a android.intent.action.VIEW -d file:///sdcard/Download/case-a.pdf -t application/pdf -n app.arabicpdf/.MainActivity
-            sleep 25
-            adb logcat -d > /tmp/case-a.log
-            adb exec-out screencap -p > /tmp/case-a.png
-            echo "=== CASE A logcat (lifecycle + intent) ==="
-            grep -iE "onCreate savedState|onNewIntent|deliverPending|PRE_ON_CREATE|NEW_CREATE|LifecycleMonitor" /tmp/case-a.log | head -40 || true
-            adb logcat -c
-            adb shell am start -a android.intent.action.VIEW -d file:///sdcard/Download/case-a.pdf -t application/pdf -n app.arabicpdf/.MainActivity
-            sleep 12
-            adb logcat -d > /tmp/case-b.log
-            adb exec-out screencap -p > /tmp/case-b.png
-            echo "=== CASE B logcat (second intent while open) ==="
-            grep -iE "onCreate savedState|onNewIntent|deliverPending|PRE_ON_CREATE|NEW_CREATE|LifecycleMonitor" /tmp/case-b.log | head -40 || true
-            mkdir -p /tmp/out && cp /tmp/case-a.log /tmp/case-b.log /tmp/case-a.png /tmp/case-b.png /tmp/out/
+      - name: two-case intent test
+        run: |
+          set -x
+          APK=$(ls "$GITHUB_WORKSPACE"/app/dist/emulator/*.apk | head -1)
+          adb install -r -g "$APK"
+          adb shell mkdir -p /sdcard/Download
+          printf '%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length 60>>stream\nBT /F1 24 Tf 60 760 Td (Case A cold start) Tj ET\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n' > /tmp/a.pdf
+          adb push /tmp/a.pdf /sdcard/Download/case-a.pdf
+          adb shell am force-stop app.arabicpdf
+          adb logcat -c
+          adb shell am start -a android.intent.action.VIEW -d file:///sdcard/Download/case-a.pdf -t application/pdf -n app.arabicpdf/.MainActivity
+          sleep 25
+          adb logcat -d > /tmp/case-a.log
+          adb exec-out screencap -p > /tmp/case-a.png
+          echo "=== CASE A ==="
+          grep -iE "MustanadLog|onCreate savedState|onNewIntent|deliverPending|PRE_ON_CREATE|NEW_CREATE|LifecycleMonitor" /tmp/case-a.log | head -40 || true
+          adb logcat -c
+          adb shell am start -a android.intent.action.VIEW -d file:///sdcard/Download/case-a.pdf -t application/pdf -n app.arabicpdf/.MainActivity
+          sleep 12
+          adb logcat -d > /tmp/case-b.log
+          adb exec-out screencap -p > /tmp/case-b.png
+          echo "=== CASE B ==="
+          grep -iE "MustanadLog|onCreate savedState|onNewIntent|deliverPending|PRE_ON_CREATE|NEW_CREATE|LifecycleMonitor" /tmp/case-b.log | head -40 || true
+          mkdir -p /tmp/out && cp /tmp/case-a.log /tmp/case-b.log /tmp/case-a.png /tmp/case-b.png /tmp/out/ || true
+          ls -l /tmp/out
 
       - uses: actions/upload-artifact@v4
         if: always()
