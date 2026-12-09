@@ -46,7 +46,7 @@ jobs:
       - name: set windows region to egypt (price proof)
         shell: pwsh
         run: |
-          try { Set-WinHomeLocation -GeoId 65 } catch { Write-Host "set-home-location failed: $_" }
+          try { Set-WinHomeLocation -GeoId 67 } catch { Write-Host "set-home-location failed: $_" }
           Get-WinHomeLocation | Out-String
           try { [Windows.Globalization.GeographicRegion,Windows.Globalization,ContentType=WindowsRuntime] | Out-Null; $r=[Windows.Globalization.GeographicRegion]::new(); Write-Host ("region=" + $r.CodeTwoLetter) } catch { Write-Host "georegion failed: $_" }
 
