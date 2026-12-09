@@ -75,15 +75,21 @@ jobs:
           $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
           $p = Start-Process -FilePath $exe -ArgumentList '--lang','ar' -PassThru
           $page = $null
-          for ($i = 0; $i -lt 30; $i++) {
+          for ($i = 0; $i -lt 45; $i++) {
             Start-Sleep -Seconds 2
             try {
-              $targets = Invoke-RestMethod "http://127.0.0.1:9222/json" -TimeoutSec 3
+              $targets = Invoke-RestMethod "http://127.0.0.1:9222/json" -TimeoutSec 3 -NoProxy
               $page = $targets | Where-Object { $_.type -eq 'page' } | Select-Object -First 1
               if ($page) { break }
             } catch { }
           }
-          if (-not $page) { throw "the app never opened a debuggable page" }
+          if (-not $page) {
+            Write-Output "cdp: no page target"
+            (Get-NetTCPConnection -LocalPort 9222 -ErrorAction SilentlyContinue | Out-String) | Write-Output
+            (Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue | Select-Object -First 3 Id, ProcessName | Out-String) | Write-Output
+            (Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Select-Object -First 2 CommandLine | Out-String) | Write-Output
+            throw "the app never opened a debuggable page"
+          }
           Write-Output ("cdp target: " + $page.url)
           $ws = New-Object System.Net.WebSockets.ClientWebSocket
           $ws.ConnectAsync([Uri]$page.webSocketDebuggerUrl, [System.Threading.CancellationToken]::None).Wait()
@@ -176,7 +182,7 @@ jobs:
           for ($i = 0; $i -lt 25; $i++) {
             Start-Sleep -Seconds 2
             try {
-              $targets = Invoke-RestMethod "http://127.0.0.1:9223/json" -TimeoutSec 3
+              $targets = Invoke-RestMethod "http://127.0.0.1:9223/json" -TimeoutSec 3 -NoProxy
               $page = $targets | Where-Object { $_.type -eq 'page' } | Select-Object -First 1
               if ($page) { break }
             } catch { }
