@@ -84,6 +84,30 @@ jobs:
           Write-Output ("session wall clock minutes=" + [math]::Round(((Get-Date) - $started).TotalMinutes,1))
           if (Test-Path "$dir\soak.json") { Write-Output ("soak.json bytes=" + (Get-Item "$dir\soak.json").Length) }
           if (Test-Path "$dir\soak-alert.txt") { throw ("stopped early: " + (Get-Content "$dir\soak-alert.txt" -Raw)) }
+      - name: verify the printed file
+        if: always()
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem D:\a\soak\print\printed-*.pdf -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+          if (-not $f) { Write-Output "no printed file produced"; exit 0 }
+          Write-Output ("printed=" + $f.Name + " bytes=" + $f.Length + " sha256=" + (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower())
+          if (Get-Command qpdf -ErrorAction SilentlyContinue) { & qpdf --check $f.FullName } else { Write-Output "qpdf missing on runner" }
+          $pi = "C:\Program Files\Git\ucrt64\bin\pdfinfo.exe"
+          if (Test-Path $pi) { & $pi $f.FullName | Select-String 'Pages|Page size' | ForEach-Object { Write-Output ("pdfinfo: " + $_.Line) } } else { Write-Output "pdfinfo missing" }
+          $pp = "C:\Program Files\Git\ucrt64\bin\pdftoppm.exe"
+          if (Test-Path $pp) {
+            New-Item -ItemType Directory -Force D:\a\soak\cmp | Out-Null
+            & $pp -r 100 -png D:\a\soak\sample.pdf D:\a\soak\cmp\src
+            & $pp -r 100 -png $f.FullName D:\a\soak\cmp\out
+            if (Get-Command magick -ErrorAction SilentlyContinue) {
+              Get-ChildItem D:\a\soak\cmp\src-*.png | ForEach-Object {
+                $n = ($_.BaseName -replace '^src-','')
+                $o = "D:\a\soak\cmp\out-$n.png"
+                if (Test-Path $o) { $r = (& magick compare -metric RMSE $_.FullName $o null: 2>&1); Write-Output ("rmse page " + $n + ": " + $r) }
+                else { Write-Output ("missing output page " + $n) }
+              }
+            } else { Write-Output "magick missing on runner" }
+          } else { Write-Output "pdftoppm missing" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
