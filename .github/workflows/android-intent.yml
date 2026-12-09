@@ -1,0 +1,78 @@
+name: android-intent
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref: { description: 'app repo ref to build', required: false, default: 'feat/1.4.30.1' }
+jobs:
+  intent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPO }}
+          token: ${{ secrets.APP_TOKEN }}
+          path: app
+          ref: ${{ inputs.app_ref }}
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+
+      - uses: android-actions/setup-android@v3
+
+      - name: install sdk pieces
+        run: |
+          sdkmanager --install "platforms;android-33" "build-tools;33.0.2" "platform-tools" >/dev/null
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+
+      - name: build unsigned apk
+        run: |
+          cd app
+          bash ci/build-unsigned-apk.sh 2>&1 | tail -20
+          ls -l dist/*.apk
+
+      - name: enable kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: two-case intent test on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            set -x
+            cd app
+            bash ci/sign-for-emulator.sh 2>&1 | tail -5 || true
+            ls -l dist/emulator/*.apk
+            APK=$(ls dist/emulator/*.apk | head -1)
+            adb install -r -g "$APK"
+            adb shell mkdir -p /sdcard/Download
+            printf '%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length 60>>stream\nBT /F1 24 Tf 60 760 Td (Case A cold start) Tj ET\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n' > /tmp/a.pdf
+            adb push /tmp/a.pdf /sdcard/Download/case-a.pdf
+            adb shell am force-stop app.arabicpdf
+            adb logcat -c
+            adb shell am start -a android.intent.action.VIEW -d file:///sdcard/Download/case-a.pdf -t application/pdf -n app.arabicpdf/.MainActivity
+            sleep 25
+            adb logcat -d > /tmp/case-a.log
+            adb exec-out screencap -p > /tmp/case-a.png
+            echo "=== CASE A logcat (lifecycle + intent) ==="
+            grep -iE "onCreate savedState|onNewIntent|deliverPending|PRE_ON_CREATE|NEW_CREATE|LifecycleMonitor" /tmp/case-a.log | head -40 || true
+            adb logcat -c
+            adb shell am start -a android.intent.action.VIEW -d file:///sdcard/Download/case-a.pdf -t application/pdf -n app.arabicpdf/.MainActivity
+            sleep 12
+            adb logcat -d > /tmp/case-b.log
+            adb exec-out screencap -p > /tmp/case-b.png
+            echo "=== CASE B logcat (second intent while open) ==="
+            grep -iE "onCreate savedState|onNewIntent|deliverPending|PRE_ON_CREATE|NEW_CREATE|LifecycleMonitor" /tmp/case-b.log | head -40 || true
+            mkdir -p /tmp/out && cp /tmp/case-a.log /tmp/case-b.log /tmp/case-a.png /tmp/case-b.png /tmp/out/
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: intent
+          path: /tmp/out/**
