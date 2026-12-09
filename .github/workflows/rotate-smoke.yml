@@ -1,0 +1,51 @@
+name: rotate-smoke
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref: { description: 'app repo ref to build', required: false, default: 'main' }
+jobs:
+  rotate:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPO }}
+          token: ${{ secrets.APP_TOKEN }}
+          path: app
+          ref: ${{ inputs.app_ref }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: build host
+        shell: pwsh
+        run: |
+          cd app
+          dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
+          if (Test-Path out\www) { Remove-Item -Recurse -Force out\www }
+          Copy-Item -Recurse www-src out\www
+          Write-Output ("app.js sha256=" + (Get-FileHash out\www\app.js -Algorithm SHA256).Hash.ToLower())
+          Write-Output ("zRot present=" + ((Select-String -Path out\www\index.html -Pattern 'id="zRot"' -SimpleMatch | Measure-Object).Count))
+      - name: rotation test (toolbar icon + pages dialog)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\a\rot" | Out-Null
+          Copy-Item app\ci\sample.pdf "D:\a\rot\sample.pdf" -Force
+          $pdf = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--rotatetest','D:\a\rot' -PassThru
+          $pdf.WaitForExit(600000) | Out-Null
+          Write-Output ("rotatetest exited=" + $pdf.HasExited + " code=" + $pdf.ExitCode)
+          if (Test-Path "D:\a\rot\progress.txt") { Write-Output ("last step: " + (Get-Content "D:\a\rot\progress.txt" -Raw)) }
+          if (Test-Path "D:\a\rot\watchdog.txt") { Get-Content "D:\a\rot\watchdog.txt" -Raw | Write-Output }
+          if (Test-Path "D:\a\rot\rotate-fail.txt") { Get-Content "D:\a\rot\rotate-fail.txt" -Raw | Write-Output }
+          if (Test-Path "D:\a\rot\rotatetest.json") { Get-Content "D:\a\rot\rotatetest.json" -Raw | Write-Output }
+          Get-ChildItem "D:\a\rot" | Select-Object Name,Length | Format-Table | Out-String | Write-Output
+          if (-not $pdf.HasExited) { throw "the rotation test never exited" }
+          if ($pdf.ExitCode -ne 0) { throw ("rotatetest failed, exit code " + $pdf.ExitCode) }
+          if (-not (Test-Path "D:\a\rot\rotatetest.json")) { throw "no rotatetest.json" }
+          $j = Get-Content "D:\a\rot\rotatetest.json" -Raw
+          if ($j -notmatch '"icon"') { throw "the icon result is missing from rotatetest.json" }
+          if ($j -match 'no file produced') { throw "rotating produced no file" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rotate
+          path: D:/a/rot/**
