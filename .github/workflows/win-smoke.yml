@@ -55,6 +55,8 @@ jobs:
       - name: host selftest
         shell: pwsh
         run: |
+          if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit(15000) | Out-Null; Write-Output "first instance stopped" }
+          Start-Sleep -Seconds 3
           New-Item -ItemType Directory -Force -Path "D:\a\selftest" | Out-Null
           $q = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--selftest','D:\a\selftest' -PassThru
           $q.WaitForExit(180000) | Out-Null
