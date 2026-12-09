@@ -38,6 +38,34 @@ jobs:
           Get-ChildItem "$env:GITHUB_WORKSPACE\app\out" -Filter *.dll | ForEach-Object { Copy-Item $_.FullName "D:\a\rp\layout\" -Force }
           Remove-Item -Recurse -Force "D:\a\rp\layout\www" -ErrorAction SilentlyContinue
           Copy-Item -Recurse "$env:GITHUB_WORKSPACE\app\out\www" "D:\a\rp\layout\www"
+          $a = Get-ChildItem "D:\a\rp\layout\assets" | Select-Object -ExpandProperty Name
+          Write-Output ("assets: " + ($a -join ", "))
+          $sq150 = ($a | Where-Object { $_ -like 'Square150x150Logo*' } | Select-Object -First 1)
+          $sq44  = ($a | Where-Object { $_ -like 'Square44x44Logo*' }  | Select-Object -First 1)
+          $stor  = ($a | Where-Object { $_ -like 'StoreLogo*' }       | Select-Object -First 1)
+          $mf = @"
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap">
+  <Identity Name="MustanadPro.Test" Publisher="CN=MustanadTest" Version="1.4.30.1.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>Mustanad Pro Test</DisplayName>
+    <PublisherDisplayName>Mustanad</PublisherDisplayName>
+    <Logo>assets\$stor</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <Application Id="App" Executable="MustanadHost.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Mustanad Pro Test" Description="Mustanad Pro Test" BackgroundColor="transparent" Square150x150Logo="assets\$sq150" Square44x44Logo="assets\$sq44" />
+    </Application>
+  </Applications>
+</Package>
+"@
+          Set-Content -Path "D:\a\rp\layout\AppxManifest.xml" -Value $mf -Encoding UTF8
           Get-Content "D:\a\rp\layout\AppxManifest.xml" -Raw | Write-Output
           Add-AppxPackage -Register "D:\a\rp\layout\AppxManifest.xml" -ErrorAction Stop
           Start-Sleep -Seconds 3
