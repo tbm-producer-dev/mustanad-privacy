@@ -1,0 +1,44 @@
+name: lang-smoke
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref: { description: 'app repo ref to build', required: false, default: 'main' }
+jobs:
+  lang:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPO }}
+          token: ${{ secrets.APP_TOKEN }}
+          path: app
+          ref: ${{ inputs.app_ref }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: build host
+        shell: pwsh
+        run: |
+          cd app
+          dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
+          if (Test-Path out\www) { Remove-Item -Recurse -Force out\www }
+          Copy-Item -Recurse www-src out\www
+          Write-Output ("app.js sha256=" + (Get-FileHash out\www\app.js -Algorithm SHA256).Hash.ToLower())
+          Write-Output ("zRot present=" + ((Select-String -Path out\www\index.html -Pattern 'id="zRot"' -SimpleMatch | Measure-Object).Count))
+      - name: language test (button shows what, one press, second press)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\a\lang" | Out-Null
+          $pdf = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--langtest','D:\a\lang' -PassThru
+          $pdf.WaitForExit(420000) | Out-Null
+          Write-Output ("langtest exited=" + $pdf.HasExited + " code=" + $pdf.ExitCode)
+          if (Test-Path "D:\a\lang\langtest-fail.txt") { Get-Content "D:\a\lang\langtest-fail.txt" -Raw | Write-Output }
+          if (Test-Path "D:\a\lang\langtest.json") { Get-Content "D:\a\lang\langtest.json" -Raw | Write-Output }
+          if (-not $pdf.HasExited) { $pdf.Kill(); throw "langtest did not finish" }
+          if ($pdf.ExitCode -ne 0) { throw ("langtest failed, exit code " + $pdf.ExitCode) }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lang
+          path: D:/a/lang/**
