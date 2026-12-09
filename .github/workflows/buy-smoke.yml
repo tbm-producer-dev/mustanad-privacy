@@ -20,9 +20,10 @@ jobs:
         shell: pwsh
         run: |
           cd app
-          dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
           if (Test-Path out\www) { Remove-Item -Recurse -Force out\www }
           Copy-Item -Recurse www-src out\www
+          python ci/bake-plain.py out\www
+          dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
       - name: subscribe button test
         shell: pwsh
         run: |
