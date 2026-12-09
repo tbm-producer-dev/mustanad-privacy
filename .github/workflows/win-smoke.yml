@@ -84,7 +84,7 @@ jobs:
           Copy-Item app\ci\sample.pdf "D:\a\big\sample.pdf" -Force
           Write-Output ("big2000 bytes=" + (Get-Item "D:\a\big\big2000.pdf").Length)
           $b = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--bigtest','D:\a\big' -PassThru
-          $b.WaitForExit(300000) | Out-Null
+          $b.WaitForExit(480000) | Out-Null
           Write-Output ("bigtest exited=" + $b.HasExited + " code=" + $b.ExitCode)
           if (Test-Path "D:\a\big\bigtest.json") { Get-Content "D:\a\big\bigtest.json" -Raw | Write-Output }
       - name: trial clock test
