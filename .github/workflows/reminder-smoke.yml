@@ -20,9 +20,10 @@ jobs:
         shell: pwsh
         run: |
           cd app
-          dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
           if (Test-Path out\www) { Remove-Item -Recurse -Force out\www }
           Copy-Item -Recurse www-src out\www
+          python ci/bake-plain.py out\www
+          dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
           Write-Output ("app.js sha256=" + (Get-FileHash out\www\app.js -Algorithm SHA256).Hash.ToLower())
           Write-Output ("zRot present=" + ((Select-String -Path out\www\index.html -Pattern 'id="zRot"' -SimpleMatch | Measure-Object).Count))
       - name: reminders test (5 / 2 / 1 days, no duplicates, rescheduled on a new expiry)
