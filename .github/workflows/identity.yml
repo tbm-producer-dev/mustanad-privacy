@@ -1,0 +1,103 @@
+name: identity
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref: { description: 'app repo ref', required: true, default: 'feat/1.4.30.1' }
+jobs:
+  ident:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPO }}
+          token: ${{ secrets.APP_TOKEN }}
+          path: app
+          ref: ${{ inputs.app_ref }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: build the harness (test hook on) with the plain integrity table baked in
+        shell: pwsh
+        run: |
+          cd app
+          if (Test-Path out\www) { Remove-Item -Recurse -Force out\www }
+          Copy-Item -Recurse www-src out\www
+          python ci/bake-plain.py out\www
+          dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -p:DefineConstants=MUSTANAD_TEST_HOOK -o out
+          Write-Output ("host exe bytes=" + (Get-Item out\MustanadHost.exe).Length)
+      - name: pack the real identity, sign with a runner-only certificate, install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $CN = 'CN=0E17E408-2310-4A8A-AB57-78F0DF581E23'
+          $lay = 'D:\a\id\pkg'; New-Item -ItemType Directory -Force -Path $lay | Out-Null
+          Copy-Item -Recurse "$env:GITHUB_WORKSPACE\app\out\*" $lay
+          # the manifest the store package ships, with the same identity and version
+          $m = Get-Content "$env:GITHUB_WORKSPACE\app\AppxManifest.template.xml" -Raw
+          $m = $m.Replace('{{PACKAGE_IDENTITY_NAME}}', 'Mohamedfathy.368718F1072B6').Replace('{{PUBLISHER_CN}}', $CN).Replace('{{PUBLISHER_DISPLAY_NAME}}', 'Mohamed fathy')
+          $m = $m -replace 'Version="[^"]+"', 'Version="1.4.31.0"'
+          Set-Content -Path "$lay\AppxManifest.xml" -Value $m -Encoding UTF8
+          Write-Output ($m.Substring(0, [Math]::Min(400, $m.Length)))
+          $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          $makeappx = Join-Path $sdk.FullName 'x64\makeappx.exe'
+          $signtool = Join-Path $sdk.FullName 'x64\signtool.exe'
+          Write-Output ("makeappx=" + $makeappx + " exists=" + (Test-Path $makeappx))
+          & $makeappx pack /d $lay /p D:\a\id\MustanadPro.msix /nv
+          if ($LASTEXITCODE -ne 0) { throw "makeappx failed $LASTEXITCODE" }
+          Write-Output ("packed bytes=" + (Get-Item D:\a\id\MustanadPro.msix).Length)
+          # runner-only certificate, exact publisher subject, deleted before the job ends
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $CN -KeyUsage DigitalSignature -FriendlyName 'mustanad-runner-only' -CertStoreLocation 'Cert:\CurrentUser\My' -NotAfter (Get-Date).AddDays(1)
+          Write-Output ("cert subject=" + $cert.Subject + " thumb=" + $cert.Thumbprint)
+          $pw = ConvertTo-SecureString -String 'runneronly' -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath D:\a\id\runner.pfx -Password $pw | Out-Null
+          & $signtool sign /fd SHA256 /f D:\a\id\runner.pfx /p runneronly D:\a\id\MustanadPro.msix
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed $LASTEXITCODE" }
+          Import-Certificate -FilePath (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2('D:\a\id\runner.pfx','runneronly')).Subject -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' -ErrorAction SilentlyContinue | Out-Null
+          $cer = Export-Certificate -Cert $cert -FilePath D:\a\id\runner.cer
+          Import-Certificate -FilePath D:\a\id\runner.cer -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
+          Remove-Item D:\a\id\runner.pfx -Force
+          Add-AppxPackage -Path D:\a\id\MustanadPro.msix -ErrorAction Stop
+          Start-Sleep -Seconds 3
+          Get-AppxPackage | Where-Object { $_.Name -like '*Mustanad*' -or $_.Name -like '*Mohamedfathy*' } | ForEach-Object { Write-Output ("installed " + $_.PackageFullName + " sig=" + $_.SignatureKind) }
+          Write-Output "== Get-StartApps"
+          Get-StartApps | Where-Object { $_.AppID -like '*368718F1072B6*' } | Format-Table -AutoSize | Out-String | Write-Output
+      - name: notification test through package activation, with screen capture at toast time
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path "D:\a\id\rem" | Out-Null
+          $md = Join-Path $env:LOCALAPPDATA "MustanadPro"; New-Item -ItemType Directory -Force -Path $md | Out-Null
+          Set-Content -Path (Join-Path $md "test-mode.txt") -Value @("reminderstest", "D:\a\id\rem") -Encoding UTF8
+          $pfn = (Get-AppxPackage | Where-Object { $_.Name -like '*Mohamedfathy*' }).PackageFamilyName
+          Write-Output ("PFN=" + $pfn)
+          $app = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\" + $pfn + "!App"
+          New-Item -Path $app -Force | Out-Null
+          Set-ItemProperty -Path $app -Name Enabled -Value 1 -Type DWord
+          Set-ItemProperty -Path $app -Name ShowInActionCenter -Value 1 -Type DWord
+          $exe = (Get-AppxPackage | Where-Object { $_.Name -like '*Mohamedfathy*' }).InstallLocation + "\MustanadHost.exe"
+          Start-Process -FilePath $exe
+          Start-Sleep -Seconds 40
+          if (Test-Path "D:\a\id\rem\reminderstest.json") { Get-Content "D:\a\id\rem\reminderstest.json" -Raw | Write-Output }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $hashes = @()
+          for ($i = 0; $i -lt 40; $i++) {
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $ms = New-Object System.IO.MemoryStream
+            $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+            $h = [BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($ms.ToArray()))
+            if ($hashes.Count -eq 0 -or $hashes[-1] -ne $h) { $bmp.Save("D:\a\id\toast-$i.png", [System.Drawing.Imaging.ImageFormat]::Png) }
+            $hashes += $h
+            $g.Dispose(); $bmp.Dispose(); $ms.Dispose()
+            Start-Sleep -Seconds 1
+          }
+          Write-Output ("distinct frames=" + ($hashes | Select-Object -Unique).Count + " of " + $hashes.Count)
+          Get-ChildItem "D:\a\id\toast-*.png" | Select-Object Name,Length | Format-Table -AutoSize | Out-String | Write-Output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ident
+          path: D:/a/id/**
