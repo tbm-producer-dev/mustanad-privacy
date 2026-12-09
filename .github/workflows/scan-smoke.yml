@@ -28,6 +28,7 @@ jobs:
         shell: pwsh
         env:
           MUSTANAD_FAKE_SCAN: ${{ github.workspace }}\app\ci\scan-sample.jpg
+          MP_TEST_DL: D:\a\scan\dl
         run: |
           New-Item -ItemType Directory -Force -Path "D:\a\scan" | Out-Null
           Write-Output ("fake scan image exists: " + (Test-Path $env:MUSTANAD_FAKE_SCAN))
