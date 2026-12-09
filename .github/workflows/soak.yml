@@ -45,6 +45,8 @@ jobs:
           cmd /c assoc .pdf
           try { Write-Output ("userchoice=" + (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.pdf\UserChoice' -ErrorAction Stop).ProgId) } catch { Write-Output "no .pdf userchoice" }
           try { Write-Output ("classes=" + (Get-ItemProperty 'HKCR:\SystemFileAssociations\.pdf\shell\print\command' -ErrorAction Stop).'(default)') } catch { Write-Output "no .pdf print verb in SystemFileAssociations" }
+      
+          $global:LASTEXITCODE = 0
       - name: screen
         shell: pwsh
         run: |
