@@ -47,6 +47,7 @@ jobs:
         run: |
           $dir = "D:\a\soak"; New-Item -ItemType Directory -Force -Path $dir | Out-Null
           Copy-Item app\ci\sample.pdf "$dir\sample.pdf" -Force
+          Copy-Item app\ci\form.pdf "$dir\form.pdf" -Force
           $total = [int]"${{ inputs.minutes }}"
           $started = Get-Date
           $run = 0
