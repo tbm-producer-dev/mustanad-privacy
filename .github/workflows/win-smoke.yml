@@ -21,24 +21,33 @@ jobs:
           dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
           if (Test-Path out\www) { Remove-Item -Recurse -Force out\www }
           Copy-Item -Recurse www-src out\www
-          Get-ChildItem out | Select-Object -First 6 Name,Length | Format-Table | Out-String | Write-Output
-      - name: webview2 runtime
+          Write-Output ("app.js sha256=" + (Get-FileHash out\www\app.js -Algorithm SHA256).Hash.ToLower())
+          Write-Output ("index.html sha256=" + (Get-FileHash out\www\index.html -Algorithm SHA256).Hash.ToLower())
+          Write-Output ("style.css sha256=" + (Get-FileHash out\www\style.css -Algorithm SHA256).Hash.ToLower())
+          Write-Output ("app.js bytes=" + (Get-Item out\www\app.js).Length)
+      - name: make test pdf
         shell: pwsh
         run: |
-          $k='HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
-          $has = Test-Path $k
-          Write-Output "webview2 installed before: $has"
-          if (-not $has) {
-            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile wv2.exe
-            Start-Process .\wv2.exe -ArgumentList '/silent','/install' -Wait
-            Start-Sleep -Seconds 10
-            Write-Output ("webview2 installed after: " + (Test-Path $k))
-          }
-      - name: run and screenshot
+          $pdf = @'
+          %PDF-1.4
+          1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+          2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+          3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>endobj
+          4 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj
+          5 0 obj<</Length 74>>stream
+          BT /F1 24 Tf 60 760 Td (Mustanad Pro - windows test page) Tj ET
+          endstream
+          endobj
+          trailer<</Root 1 0 R>>
+          %%EOF
+          '@
+          [System.IO.File]::WriteAllText("D:\a\test.pdf", $pdf)
+          Write-Output ("pdf bytes=" + (Get-Item D:\a\test.pdf).Length)
+      - name: first launch screenshot
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "app\out\MustanadHost.exe" -PassThru -RedirectStandardOutput "out.log" -RedirectStandardError "err.log"
-          Start-Sleep -Seconds 30
+          $p = Start-Process -FilePath "app\out\MustanadHost.exe" -PassThru
+          Start-Sleep -Seconds 25
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -47,27 +56,30 @@ jobs:
           $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $bmp.Save("$PWD\screen.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Write-Output ("alive=" + (-not $p.HasExited) + " shot=" + (Test-Path screen.png))
-          if ($p.HasExited) { Write-Output ("exitcode=" + $p.ExitCode) }
-          if (Test-Path "app\out\fatal.txt") { Write-Output "--- fatal ---"; Get-Content "app\out\fatal.txt" }
-          if (Test-Path "fatal.txt") { Write-Output "--- fatal(cwd) ---"; Get-Content "fatal.txt" }
-          if (Test-Path out.log) { Write-Output "--- stdout ---"; Get-Content out.log -Tail 30 }
-          if (Test-Path err.log) { Write-Output "--- stderr ---"; Get-Content err.log -Tail 30 }
+          if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit(15000) | Out-Null; Write-Output "stopped first instance" }
+          Start-Sleep -Seconds 3
       - name: host selftest
         shell: pwsh
         run: |
-          if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit(15000) | Out-Null; Write-Output "first instance stopped" }
-          Start-Sleep -Seconds 3
           New-Item -ItemType Directory -Force -Path "D:\a\selftest" | Out-Null
           $q = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--selftest','D:\a\selftest' -PassThru
           $q.WaitForExit(180000) | Out-Null
           Write-Output ("selftest exited=" + $q.HasExited + " code=" + $q.ExitCode)
-          Get-ChildItem -Recurse "D:\a\selftest" | Select-Object FullName,Length | Format-Table | Out-String | Write-Output
           if (Test-Path "D:\a\selftest\diag.json") { Get-Content "D:\a\selftest\diag.json" -Raw | Write-Output }
+      - name: tool screenshots
+        shell: pwsh
+        run: |
+          Start-Sleep -Seconds 3
+          New-Item -ItemType Directory -Force -Path "D:\a\shots" | Out-Null
+          $s = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--shots','D:\a\shots','--lang','ar','--doc','D:\a\test.pdf' -PassThru
+          $s.WaitForExit(240000) | Out-Null
+          Write-Output ("shots exited=" + $s.HasExited + " code=" + $s.ExitCode)
+          Get-ChildItem "D:\a\shots" | Select-Object Name,Length | Format-Table | Out-String | Write-Output
+          if (Test-Path "D:\a\shots\screens-ar.txt") { Get-Content "D:\a\shots\screens-ar.txt" | Write-Output }
       - uses: actions/upload-artifact@v4
         with:
           name: shot
           path: |
             screen.png
-            out.log
-            err.log
             D:/a/selftest/**
+            D:/a/shots/**
