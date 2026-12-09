@@ -1,0 +1,197 @@
+name: install-smoke
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { description: 'release tag that holds the package', required: false, default: 'v1.4.30.0-test' }
+      asset: { description: 'asset file name', required: false, default: 'MustanadPro-0.4.50-1.4.30.0.msix' }
+      expect_sha: { description: 'sha256 of the package bytes', required: false, default: '595887f8645c047975f8334fdcffde04ec60a7d0d299015b6e65476bb5039ffa' }
+      expect_appjs: { description: 'sha256 of www/app.js inside the package', required: false, default: '4dbb57b2684f12f9d6f98c0ceddd0acec1f92d1b3b14ab831ffc917da1f02954' }
+jobs:
+  install:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPO }}
+          token: ${{ secrets.APP_TOKEN }}
+          path: app
+          ref: main
+
+      - name: download the exact package and check its sha256
+        shell: pwsh
+        run: |
+          $T = "${{ secrets.APP_TOKEN }}"
+          $h = @{ Authorization = "Bearer $T"; Accept = "application/vnd.github+json" }
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ secrets.APP_REPO }}/releases/tags/${{ inputs.tag }}" -Headers $h
+          $a = $rel.assets | Where-Object { $_.name -eq "${{ inputs.asset }}" }
+          if (-not $a) { throw "asset ${{ inputs.asset }} not found on release ${{ inputs.tag }}" }
+          New-Item -ItemType Directory -Force -Path "D:\a\pkg" | Out-Null
+          $out = "D:\a\pkg\${{ inputs.asset }}"
+          Invoke-WebRequest -Uri $a.url -Headers @{ Authorization = "Bearer $T"; Accept = "application/octet-stream" } -OutFile $out
+          $sha = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
+          Write-Output ("package bytes=" + (Get-Item $out).Length)
+          Write-Output ("package sha256=" + $sha)
+          Write-Output ("expected sha256=${{ inputs.expect_sha }}")
+          if ($sha -ne "${{ inputs.expect_sha }}") { throw ("package sha mismatch: " + $sha) }
+
+      - name: enable developer mode (sideload unsigned)
+        shell: pwsh
+        run: |
+          $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"
+          New-Item -Path $k -Force | Out-Null
+          Set-ItemProperty -Path $k -Name AllowAllTrustedApps -Value 1 -Type DWord
+          Set-ItemProperty -Path $k -Name AllowDevelopmentWithoutDevLicense -Value 1 -Type DWord
+          Get-ItemProperty -Path $k | Out-String | Write-Output
+
+      - name: install the package
+        shell: pwsh
+        run: |
+          $pkg = "D:\a\pkg\${{ inputs.asset }}"
+          $installed = $null
+          try {
+            Add-AppxPackage -Path $pkg -AllowUnsigned -ErrorAction Stop
+            Write-Output "install: Add-AppxPackage -AllowUnsigned succeeded"
+          } catch {
+            Write-Output ("install: Add-AppxPackage failed: " + $_.Exception.Message)
+            Write-Output "install: falling back to loose-file registration"
+            $dir = "D:\a\loose"
+            if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+            Expand-Archive -Path $pkg -DestinationPath $dir -Force
+            Add-AppxPackage -Register (Join-Path $dir "AppxManifest.xml") -DisableDevelopmentMode:$false -ErrorAction Stop
+            Write-Output "install: loose-file registration succeeded"
+          }
+          Start-Sleep -Seconds 5
+          $installed = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
+          if (-not $installed) { throw "package not found after install" }
+          Write-Output ("installed Name=" + $installed.Name)
+          Write-Output ("installed Version=" + $installed.Version)
+          Write-Output ("installed FullName=" + $installed.PackageFullName)
+          Write-Output ("installed Location=" + $installed.InstallLocation)
+          Write-Output ("installed Status=" + $installed.Status)
+          if ("$($installed.Version)" -ne "1.4.30.0") { throw ("wrong version installed: " + $installed.Version) }
+
+      - name: verify the installed payload is the tested bytes
+        shell: pwsh
+        run: |
+          $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
+          $loc = $inst.InstallLocation
+          $appjs = Join-Path $loc "www\app.js"
+          if (-not (Test-Path $appjs)) { throw "www/app.js missing in the installed package: $appjs" }
+          $sha = (Get-FileHash $appjs -Algorithm SHA256).Hash.ToLower()
+          Write-Output ("installed www/app.js bytes=" + (Get-Item $appjs).Length)
+          Write-Output ("installed www/app.js sha256=" + $sha)
+          Write-Output ("expected app.js sha256=${{ inputs.expect_appjs }}")
+          if ($sha -ne "${{ inputs.expect_appjs }}") { throw ("installed app.js sha mismatch: " + $sha) }
+          $exe = Join-Path $loc "MustanadHost.exe"
+          if (-not (Test-Path $exe)) { throw "MustanadHost.exe missing in the installed package" }
+          Write-Output ("installed exe=" + $exe)
+
+      - name: set windows region to egypt (price proof)
+        shell: pwsh
+        run: |
+          try { Set-WinHomeLocation -GeoId 67 } catch { Write-Host "set-home-location failed: $_" }
+          Get-WinHomeLocation | Out-String | Write-Output
+
+      - name: launch the installed app from the start menu entry and screenshot
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\a\launch" | Out-Null
+          $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
+          $target = "shell:AppsFolder\" + $inst.PackageFamilyName + "!App"
+          Write-Output ("launch target=" + $target)
+          Start-Process $target
+          Start-Sleep -Seconds 25
+          $procs = Get-Process -Name "MustanadHost" -ErrorAction SilentlyContinue
+          if (-not $procs) { throw "no MustanadHost process after launching the installed app" }
+          $pid0 = ($procs | Select-Object -First 1).Id
+          $cl = (Get-CimInstance Win32_Process -Filter ("ProcessId=" + $pid0)).CommandLine
+          Write-Output ("alive pid=" + $pid0)
+          Write-Output ("command line=" + $cl)
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("D:\a\launch\installed-launch.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          Write-Output ("screenshot=" + (Test-Path "D:\a\launch\installed-launch.png"))
+          foreach ($pr in (Get-Process -Name "MustanadHost" -ErrorAction SilentlyContinue)) { try { $pr.Kill() } catch {} }
+          Start-Sleep -Seconds 3
+
+      - name: harness from the install location - selftest (open pdf, tools)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\a\selftest" | Out-Null
+          Copy-Item app\ci\sample.pdf "D:\a\selftest\sample.pdf" -Force
+          $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
+          $exe = Join-Path $inst.InstallLocation "MustanadHost.exe"
+          Write-Output ("running " + $exe)
+          $q = Start-Process -FilePath $exe -ArgumentList '--selftest','D:\a\selftest' -PassThru
+          $q.WaitForExit(240000) | Out-Null
+          Write-Output ("selftest exited=" + $q.HasExited + " code=" + $q.ExitCode)
+          if (Test-Path "D:\a\selftest\fatal.txt") { Get-Content "D:\a\selftest\fatal.txt" -Raw | Write-Output }
+          if (Test-Path "D:\a\selftest\diag.json") { Get-Content "D:\a\selftest\diag.json" -Raw | Write-Output }
+          if (Test-Path "D:\a\selftest\win-bar.json") { Get-Content "D:\a\selftest\win-bar.json" -Raw | Write-Output }
+          if ($q.ExitCode -ne 0) { throw ("selftest failed, exit code " + $q.ExitCode) }
+
+      - name: harness from the install location - 2000 page file
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\a\big" | Out-Null
+          Copy-Item app\ci\big2000.pdf "D:\a\big\big2000.pdf" -Force
+          Copy-Item app\ci\sample.pdf "D:\a\big\sample.pdf" -Force
+          $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
+          $exe = Join-Path $inst.InstallLocation "MustanadHost.exe"
+          $b = Start-Process -FilePath $exe -ArgumentList '--bigtest','D:\a\big' -PassThru
+          $b.WaitForExit(600000) | Out-Null
+          Write-Output ("bigtest exited=" + $b.HasExited + " code=" + $b.ExitCode)
+          if (Test-Path "D:\a\big\fatal.txt") { Get-Content "D:\a\big\fatal.txt" -Raw | Write-Output }
+          if (Test-Path "D:\a\big\bigtest.json") { Get-Content "D:\a\big\bigtest.json" -Raw | Write-Output }
+          if ($b.ExitCode -ne 0) { throw ("bigtest failed, exit code " + $b.ExitCode) }
+
+      - name: harness from the install location - trial clock
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\a\trial" | Out-Null
+          $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
+          $exe = Join-Path $inst.InstallLocation "MustanadHost.exe"
+          $t = Start-Process -FilePath $exe -ArgumentList '--trialtest','D:\a\trial' -PassThru
+          $t.WaitForExit(300000) | Out-Null
+          Write-Output ("trialtest exited=" + $t.HasExited + " code=" + $t.ExitCode)
+          if (Test-Path "D:\a\trial\fatal.txt") { Get-Content "D:\a\trial\fatal.txt" -Raw | Write-Output }
+          if (Test-Path "D:\a\trial\trialtest.json") { Get-Content "D:\a\trial\trialtest.json" -Raw | Write-Output }
+          if ($t.ExitCode -ne 0) { throw ("trialtest failed, exit code " + $t.ExitCode) }
+
+      - name: harness from the install location - tool screenshots and price
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\a\shots" | Out-Null
+          $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
+          $exe = Join-Path $inst.InstallLocation "MustanadHost.exe"
+          Copy-Item app\ci\sample.pdf "D:\a\shots-doc.pdf" -Force
+          $s = Start-Process -FilePath $exe -ArgumentList '--shots','D:\a\shots','--lang','ar','--doc','D:\a\shots-doc.pdf' -PassThru
+          $s.WaitForExit(300000) | Out-Null
+          Write-Output ("shots exited=" + $s.HasExited + " code=" + $s.ExitCode)
+          Get-ChildItem "D:\a\shots" | Select-Object Name,Length | Format-Table | Out-String | Write-Output
+          if (Test-Path "D:\a\shots\screens-ar.txt") { Get-Content "D:\a\shots\screens-ar.txt" | Write-Output }
+          if ($s.ExitCode -ne 0) { throw ("shots failed, exit code " + $s.ExitCode) }
+
+      - name: dump package facts
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\a\pkg" | Out-Null
+          Get-AppxPackage -Name "Mohamedfathy.368718F1072B6" | Format-List Name,Version,Architecture,Status,InstallLocation,PackageFullName | Out-String | Tee-Object -FilePath "D:\a\pkg\installed.txt"
+          Get-WinHomeLocation | Out-String | Add-Content "D:\a\pkg\installed.txt"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: install
+          path: |
+            D:/a/pkg/**
+            D:/a/launch/**
+            D:/a/selftest/**
+            D:/a/big/**
+            D:/a/trial/**
+            D:/a/shots/**
