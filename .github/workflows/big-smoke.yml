@@ -1,0 +1,43 @@
+name: big-smoke
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref: { description: 'app repo ref to build', required: false, default: 'feat/1.4.30.1' }
+jobs:
+  big:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPO }}
+          token: ${{ secrets.APP_TOKEN }}
+          path: app
+          ref: ${{ inputs.app_ref }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: build host
+        shell: pwsh
+        run: |
+          cd app
+          if (Test-Path out\www) { Remove-Item -Recurse -Force out\www }
+          Copy-Item -Recurse www-src out\www
+          python ci/bake-plain.py out\www
+          dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
+      - name: 2000 page open close reopen
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\a\big" | Out-Null
+          Copy-Item "app\ci\big2000.pdf" "D:\a\big\big2000.pdf"
+          Copy-Item "app\ci\sample.pdf" "D:\a\big\sample.pdf"
+          Get-ChildItem "D:\a\big" | Select-Object Name,Length | Format-Table -AutoSize | Out-String | Write-Output
+          $p = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--bigtest','D:\a\big' -PassThru
+          $p.WaitForExit(900000) | Out-Null
+          Write-Output ("bigtest exited=" + $p.HasExited + " code=" + $p.ExitCode)
+          if (Test-Path "D:\a\big\bigtest.json") { Get-Content "D:\a\big\bigtest.json" -Raw | Write-Output }
+          if (-not $p.HasExited) { $p.Kill(); throw "bigtest did not finish" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: big
+          path: D:/a/big/**
