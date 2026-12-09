@@ -43,6 +43,9 @@ jobs:
           '@
           [System.IO.File]::WriteAllText("D:\a\test.pdf", $pdf)
           Write-Output ("pdf bytes=" + (Get-Item D:\a\test.pdf).Length)
+          New-Item -ItemType Directory -Force -Path "D:\a\selftest" | Out-Null
+          Copy-Item app\ci\sample.pdf "D:\a\selftest\sample.pdf" -Force
+          Write-Output ("selftest sample.pdf bytes=" + (Get-Item "D:\a\selftest\sample.pdf").Length)
       - name: set windows region to egypt (price proof)
         shell: pwsh
         run: |
