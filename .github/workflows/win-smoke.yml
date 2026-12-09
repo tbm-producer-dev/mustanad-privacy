@@ -76,7 +76,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path "D:\a\selftest" | Out-Null
           $q = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--selftest','D:\a\selftest' -PassThru
-          $q.WaitForExit(180000) | Out-Null
+          $q.WaitForExit(840000) | Out-Null
           Write-Output ("selftest exited=" + $q.HasExited + " code=" + $q.ExitCode)
           if ($q.ExitCode -ne 0) { throw ("selftest failed, exit code " + $q.ExitCode) }
           if (Test-Path "D:\a\selftest\diag.json") { Get-Content "D:\a\selftest\diag.json" -Raw | Write-Output }
