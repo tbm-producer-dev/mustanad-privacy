@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap">
+  <Identity Name="MustanadPro.Test" Publisher="CN=MustanadTest" Version="1.4.30.1.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>Mustanad Pro Test</DisplayName>
+    <PublisherDisplayName>Mustanad</PublisherDisplayName>
+    <Logo>assets/__STORE__</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <Application Id="App" Executable="MustanadHost.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Mustanad Pro Test" Description="Mustanad Pro Test" BackgroundColor="transparent" Square150x150Logo="assets/__SQ150__" Square44x44Logo="assets/__SQ44__" />
+    </Application>
+  </Applications>
+</Package>

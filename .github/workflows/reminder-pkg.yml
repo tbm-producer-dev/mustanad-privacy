@@ -66,6 +66,14 @@ jobs:
 </Package>
 "@
           Set-Content -Path "D:\a\rp\layout\AppxManifest.xml" -Value $mf -Encoding UTF8
+          $a = Get-ChildItem "D:\a\rp\layout\assets" | Select-Object -ExpandProperty Name
+          Write-Output ("assets: " + ($a -join ", "))
+          $sq150 = ($a | Where-Object { $_ -like 'Square150x150Logo*' } | Select-Object -First 1)
+          $sq44  = ($a | Where-Object { $_ -like 'Square44x44Logo*' }  | Select-Object -First 1)
+          $stor  = ($a | Where-Object { $_ -like 'StoreLogo*' }       | Select-Object -First 1)
+          $mf = Get-Content "$env:GITHUB_WORKSPACE\.github\dev-manifest.tpl.xml" -Raw
+          $mf = $mf.Replace('__STORE__', $stor).Replace('__SQ150__', $sq150).Replace('__SQ44__', $sq44)
+          Set-Content -Path "D:\a\rp\layout\AppxManifest.xml" -Value $mf -Encoding UTF8
           Get-Content "D:\a\rp\layout\AppxManifest.xml" -Raw | Write-Output
           Add-AppxPackage -Register "D:\a\rp\layout\AppxManifest.xml" -ErrorAction Stop
           Start-Sleep -Seconds 3
