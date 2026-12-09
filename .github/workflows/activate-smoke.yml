@@ -134,6 +134,22 @@ jobs:
             Write-Output ("clicked: " + $name)
             return $true
           }
+          # first run lands on the country screen: press its start button first
+          $startBtn = FindByName $win "ابدأ"
+          if ($startBtn) {
+            $startBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Write-Output "clicked the country screen start button"
+            Start-Sleep -Seconds 8
+            Shot "02-started"
+            Set-Content -Path "D:\a\act\tree-started.txt" -Value (Dump $win 0)
+          } else {
+            Write-Output "no country start button: already past onboarding"
+          }
+          $bcAll = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+          $allBtns = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $bcAll)
+          $names0 = @()
+          foreach ($b0 in $allBtns) { $names0 += $b0.Current.Name }
+          Write-Output ("buttons now: " + ($names0 -join " | "))
           # a Pro tool opens the trial panel in free mode
           $opened = ClickName $win "تحويل PDF"
           if (-not $opened) { $opened = ClickName $win "أدوات" }
