@@ -139,6 +139,25 @@ jobs:
           Write-Output ("annual click: " + (Eval "(function(){var b=document.getElementById('trialBuy');if(!b)return 'no-trialBuy';b.click();return 'clicked'})()"))
           Start-Sleep -Seconds 12
           Shot "04-after-annual"
+          # price by country: Egypt 500 EGP, any other country 60 USD, and both lines must agree
+          $readPrices = "(function(){var g=function(i){var e=document.getElementById(i);return e?e.textContent.replace(/\\s+/g,' ').trim():''};return JSON.stringify({country:(localStorage.getItem('mustanad.country')||''),plan:g('trialPlan'),msg:g('trialMsg'),payPrice:g('payPrice'),payMsg:g('payMsg')})})()"
+          $eg = Eval $readPrices
+          Write-Output ("prices EG: " + $eg)
+          Set-Content -Path "D:\a\act\prices-eg.json" -Value $eg
+          Shot "05-price-eg"
+          Write-Output ("switch to US: " + (Eval "(function(){var s=document.querySelector('select.ccy-country');if(!s)return 'no-country-select';s.value='US';s.dispatchEvent(new Event('change',{bubbles:true}));return 'set:'+s.value})()"))
+          Start-Sleep -Seconds 3
+          $us = Eval $readPrices
+          Write-Output ("prices US: " + $us)
+          Set-Content -Path "D:\a\act\prices-us.json" -Value $us
+          Shot "06-price-us"
+          $egO = $eg | ConvertFrom-Json
+          $usO = $us | ConvertFrom-Json
+          if ($egO.country -ne 'EG') { throw ("country was not EG before the check: " + $egO.country) }
+          if (($egO.plan -notmatch '500') -or ($egO.plan -notmatch 'جنيه')) { throw ("Egypt plan line is not 500 EGP: " + $egO.plan) }
+          if (($egO.msg -notmatch '500') -or ($egO.msg -notmatch 'جنيه')) { throw ("Egypt message line is not 500 EGP: " + $egO.msg) }
+          if (($usO.plan -notmatch '60') -or ($usO.plan -notmatch 'دولار')) { throw ("non-Egypt plan line is not 60 USD: " + $usO.plan) }
+          if (($usO.msg -notmatch '60') -or ($usO.msg -notmatch 'دولار')) { throw ("non-Egypt message line is not 60 USD: " + $usO.msg) }
           $procs = Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName, MainWindowTitle
           ($procs | Format-Table | Out-String) | Write-Output
           Set-Content -Path "D:\a\act\windows.txt" -Value ($procs | Format-Table | Out-String)
