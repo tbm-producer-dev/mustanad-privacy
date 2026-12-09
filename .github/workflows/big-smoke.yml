@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       app_ref: { description: 'app repo ref to build', required: false, default: 'feat/1.4.30.1' }
+      bigfile: { description: 'file the ten cycles run on', required: false, default: 'big2000.pdf' }
 jobs:
   big:
     runs-on: windows-latest
@@ -28,6 +29,7 @@ jobs:
         shell: pwsh
         env:
           MUSTANAD_BIG_CYCLES: '10'
+          MUSTANAD_BIG_FILE: ${{ inputs.bigfile }}
         run: |
           New-Item -ItemType Directory -Force -Path "D:\a\big" | Out-Null
           Copy-Item "app\ci\big2000.pdf" "D:\a\big\big2000.pdf"
