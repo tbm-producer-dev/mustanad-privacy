@@ -51,7 +51,11 @@ jobs:
           disable-animations: true
           script: |
             set -x
-            cd "$GITHUB_WORKSPACE/app"
+            echo "cwd=$(pwd)"; ls
+            APP=$(find / -maxdepth 6 -type d -name app -path '*mustanad*' 2>/dev/null | head -1)
+            echo "APP=$APP"
+            cd "$APP"
+            ls ci | head
             GITHUB_WORKSPACE=$PWD bash ci/sign-for-emulator.sh 2>&1 | tail -5 || true
             ls -l dist/emulator/*.apk
             APK=$(ls dist/emulator/*.apk | head -1)
