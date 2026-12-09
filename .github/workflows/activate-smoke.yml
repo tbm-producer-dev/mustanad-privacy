@@ -55,33 +55,11 @@ jobs:
           if ($sha -ne "${{ inputs.expect_appjs }}") { throw ("installed app.js sha mismatch: " + $sha) }
           if ("$($inst.Version)" -ne "1.4.30.0") { throw ("wrong version: " + $inst.Version) }
 
-      - name: get the device id the app uses
+      - name: activate the code inside the installed app (remote debugging)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path "D:\a\selftest" | Out-Null
-          Copy-Item app\ci\sample.pdf "D:\a\selftest\sample.pdf" -Force
-          $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
-          $exe = Join-Path $inst.InstallLocation "MustanadHost.exe"
-          $q = Start-Process -FilePath $exe -ArgumentList '--selftest','D:\a\selftest' -PassThru
-          $q.WaitForExit(240000) | Out-Null
-          if (-not $q.HasExited) { try { $q.Kill() } catch {} ; Write-Output "note: selftest process had to be killed after writing its files" }
-          $f = "D:\a\selftest\win-selftest.json"
-          if (-not (Test-Path $f)) { throw "win-selftest.json missing: cannot read the device id" }
-          $raw = Get-Content $f -Raw
-          Write-Output $raw
-          $m = [regex]::Match($raw, 'win:[0-9a-f\-]{36}')
-          if (-not $m.Success) { throw "device id not found in win-selftest.json" }
-          Set-Content -Path "D:\a\device.txt" -Value $m.Value -NoNewline
-          Write-Output ("device=" + $m.Value)
-
-      - name: activate the code through the installed app UI
-        shell: pwsh
-        run: |
-          $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
-          $exe = Join-Path $inst.InstallLocation "MustanadHost.exe"
+          $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path "D:\a\act" | Out-Null
-          Add-Type -AssemblyName UIAutomationClient
-          Add-Type -AssemblyName UIAutomationTypes
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
           function Shot($name) {
@@ -92,167 +70,132 @@ jobs:
             $bmp.Save(("D:\a\act\" + $name + ".png"), [System.Drawing.Imaging.ImageFormat]::Png)
             Write-Output ("shot " + $name)
           }
-          function Dump($el, $depth) {
-            $lines = @()
-            $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-            $child = $walker.GetFirstChild($el)
-            while ($child -ne $null) {
-              try {
-                $ct = $child.Current.ControlType.ProgrammaticName
-                $nm = $child.Current.Name
-                if ($ct -match 'Button|Edit|Text|Document|Pane|Window') {
-                  $lines += ("  " * $depth + $ct + " | " + $nm)
-                }
-                $lines += Dump $child ($depth + 1)
-              } catch {}
-              $child = $walker.GetNextSibling($child)
-            }
-            return $lines
-          }
-          $p = Start-Process -FilePath $exe -ArgumentList '--lang','ar' -PassThru
-          Start-Sleep -Seconds 22
-          Shot "01-home"
-          $root = [System.Windows.Automation.AutomationElement]::RootElement
-          $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
-          $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $cond)
-          if (-not $win) { throw "app window not found through UI Automation" }
-          $dump = Dump $win 0
-          Set-Content -Path "D:\a\act\tree-home.txt" -Value $dump
-          Write-Output ("tree lines: " + $dump.Count)
-
-          function FindByName($win, $name) {
-            $c = New-Object System.Windows.Automation.AndCondition(
-              (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $name)),
-              (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
-            return $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
-          }
-          function ClickName($win, $name) {
-            $el = FindByName $win $name
-            if (-not $el) { Write-Output ("button not found: " + $name); return $false }
-            $pat = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-            $pat.Invoke()
-            Write-Output ("clicked: " + $name)
-            return $true
-          }
-          # first run lands on the country screen: press its start button first
-          $startBtn = FindByName $win "ابدأ"
-          if ($startBtn) {
-            $startBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-            Write-Output "clicked the country screen start button"
-            Start-Sleep -Seconds 8
-            Shot "02-started"
-            Set-Content -Path "D:\a\act\tree-started.txt" -Value (Dump $win 0)
-          } else {
-            Write-Output "no country start button: already past onboarding"
-          }
-          $bcAll = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-          $allBtns = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $bcAll)
-          $names0 = @()
-          foreach ($b0 in $allBtns) { $names0 += $b0.Current.Name }
-          Write-Output ("buttons now: " + ($names0 -join " | "))
-          # a Pro tool opens the trial panel in free mode
-          $opened = ClickName $win "تحويل PDF"
-          if (-not $opened) { $opened = ClickName $win "أدوات" }
-          Start-Sleep -Seconds 4
-          Shot "02-panel"
-          $dump2 = Dump $win 0
-          Set-Content -Path "D:\a\act\tree-panel.txt" -Value $dump2
-
-          # the code field is the only Edit control on the panel
-          $ec = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
-          $edit = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $ec)
-          if (-not $edit) { throw "no Edit control found on the trial panel" }
-          $vp = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-          $vp.SetValue("${{ inputs.code }}")
-          Write-Output "code typed into the field"
-          Start-Sleep -Seconds 1
-          Shot "03-code-typed"
-          $clicked = ClickName $win "تفعيل بالكود"
-          if (-not $clicked) { throw "activate button not found" }
-          Start-Sleep -Seconds 10
-          Shot "04-after-activate"
-          $dump3 = Dump $win 0
-          Set-Content -Path "D:\a\act\tree-after.txt" -Value $dump3
-
-          # what the server now says about this code and this device
-          $dev = Get-Content "D:\a\device.txt" -Raw
-          try {
-            $v = Invoke-RestMethod -Uri "https://mustanad-lic.trendnewsapp.workers.dev/validate" -Method Post -ContentType 'application/json' -Body (@{ key = "${{ inputs.code }}"; device = $dev } | ConvertTo-Json)
-            Write-Output ("server /validate same device: " + ($v | ConvertTo-Json -Compress))
-          } catch { Write-Output ("validate call failed: " + $_.Exception.Message) }
-          try {
-            $other = Invoke-RestMethod -Uri "https://mustanad-lic.trendnewsapp.workers.dev/activate" -Method Post -ContentType 'application/json' -Body (@{ key = "${{ inputs.code }}"; device = "win:00000000-0000-0000-0000-000000000000"; platform = "windows" } | ConvertTo-Json)
-            Write-Output ("server /activate other device: " + ($other | ConvertTo-Json -Compress))
-            if ("$($other.err)" -ne "other-device") { throw ("a second device was NOT refused: " + ($other | ConvertTo-Json -Compress)) }
-          } catch { Write-Output ("other-device check error: " + $_.Exception.Message); throw }
-          try { $p.Kill() } catch {}
-          Start-Sleep -Seconds 3
-
-      - name: relaunch and check the app stays Pro
-        shell: pwsh
-        run: |
           $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
           $exe = Join-Path $inst.InstallLocation "MustanadHost.exe"
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+          $p = Start-Process -FilePath $exe -ArgumentList '--lang','ar' -PassThru
+          $page = $null
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 2
+            try {
+              $targets = Invoke-RestMethod "http://127.0.0.1:9222/json" -TimeoutSec 3
+              $page = $targets | Where-Object { $_.type -eq 'page' } | Select-Object -First 1
+              if ($page) { break }
+            } catch { }
+          }
+          if (-not $page) { throw "the app never opened a debuggable page" }
+          Write-Output ("cdp target: " + $page.url)
+          $ws = New-Object System.Net.WebSockets.ClientWebSocket
+          $ws.ConnectAsync([Uri]$page.webSocketDebuggerUrl, [System.Threading.CancellationToken]::None).Wait()
+          Write-Output ("cdp connected: " + $ws.State)
+          $script:cdpId = 0
+          function Eval([string]$expr) {
+            $script:cdpId++
+            $id = $script:cdpId
+            $msg = @{ id = $id; method = 'Runtime.evaluate'; params = @{ expression = $expr; returnByValue = $true; awaitPromise = $true } } | ConvertTo-Json -Depth 6 -Compress
+            $bytes = [Text.Encoding]::UTF8.GetBytes($msg)
+            $ws.SendAsync([ArraySegment[byte]]::new($bytes), [System.Net.WebSockets.WebSocketMessageType]::Text, $true, [System.Threading.CancellationToken]::None).Wait()
+            $buf = New-Object byte[] 1048576
+            $sb = New-Object System.Text.StringBuilder
+            while ($true) {
+              $seg = [ArraySegment[byte]]::new($buf)
+              $res = $ws.ReceiveAsync($seg, [System.Threading.CancellationToken]::None).Result
+              $sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $res.Count)) | Out-Null
+              if ($res.EndOfMessage) {
+                $txt = $sb.ToString(); $sb.Clear() | Out-Null
+                $o = $null
+                try { $o = $txt | ConvertFrom-Json } catch { continue }
+                if ($o.id -eq $id) {
+                  if ($o.result.exceptionDetails) { return ("EXC: " + ($o.result.exceptionDetails | ConvertTo-Json -Compress)) }
+                  return $o.result.result.value
+                }
+              }
+            }
+          }
+          Start-Sleep -Seconds 3
+          Write-Output ("onboard: " + (Eval "(function(){var s=document.getElementById('firstCountry');if(s){var o=null;for(var i=0;i<s.options.length;i++){if(s.options[i].value==='EG'){o=s.options[i];break}}if(!o&&s.options.length>1)o=s.options[1];if(o){s.value=o.value;s.dispatchEvent(new Event('change',{bubbles:true}))}}var g=document.getElementById('firstGo');if(g){g.disabled=false;g.click();return 'started'}return 'no-screen'})()"))
+          Start-Sleep -Seconds 4
+          Shot "01-home"
+          Write-Output ("device: " + (Eval "(function(){try{return MustanadHost.deviceId()}catch(e){return 'ERR:'+e.message}})()"))
+          Write-Output ("open trial panel: " + (Eval "(function(){var b=document.getElementById('btnConvert');if(!b)return 'no-btnConvert';b.click();return 'clicked'})()"))
+          Start-Sleep -Seconds 3
+          Shot "02-trial-panel"
+          Write-Output ("type code: " + (Eval "(function(){var i=document.getElementById('trialKey');if(!i)return 'no-field';i.value='${{ inputs.code }}';i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));var b=document.getElementById('trialActivate');if(!b)return 'no-button';b.click();return 'clicked'})()"))
+          Start-Sleep -Seconds 9
+          Shot "03-after-activate"
+          $state = Eval "(function(){var e=document.getElementById('trialErr');var t=null;try{t=window.__t2?window.__t2.trialInfo():null}catch(x){}return JSON.stringify({errText:e?e.textContent:'',errShown:e?!e.hidden:null,trialHidden:document.getElementById('trial').hidden,barVisible:!document.getElementById('trialBar').hidden,trial:t,storePrice:(window.StoreBridge&&StoreBridge.storePrice)?String(StoreBridge.storePrice()):''})})()"
+          Write-Output ("state after activate: " + $state)
+          Set-Content -Path "D:\a\act\state-after-activate.json" -Value $state
+          $dev = (Eval "(function(){try{return MustanadHost.deviceId()}catch(e){return ''}})()")
+          Set-Content -Path "D:\a\act\device.txt" -Value $dev -NoNewline
+          # the same code on the same device must stay valid, on another device must be refused
+          $v1 = Invoke-RestMethod -Uri "https://mustanad-lic.trendnewsapp.workers.dev/validate" -Method Post -ContentType 'application/json' -Body (@{ key = "${{ inputs.code }}"; device = $dev } | ConvertTo-Json)
+          Write-Output ("server validate same device: " + ($v1 | ConvertTo-Json -Compress))
+          $v2 = Invoke-RestMethod -Uri "https://mustanad-lic.trendnewsapp.workers.dev/activate" -Method Post -ContentType 'application/json' -Body (@{ key = "${{ inputs.code }}"; device = "win:00000000-0000-0000-0000-000000000000"; platform = "windows" } | ConvertTo-Json)
+          Write-Output ("server activate other device: " + ($v2 | ConvertTo-Json -Compress))
+          if ("$($v2.err)" -ne "other-device") { throw ("a second device was NOT refused: " + ($v2 | ConvertTo-Json -Compress)) }
+          if (-not $v1.valid) { throw ("the same device is not valid after activation: " + ($v1 | ConvertTo-Json -Compress)) }
+          # the annual subscription button: what does it do on a sideloaded build
+          Write-Output ("annual click: " + (Eval "(function(){var b=document.getElementById('trialBuy');if(!b)return 'no-trialBuy';b.click();return 'clicked'})()"))
+          Start-Sleep -Seconds 12
+          Shot "04-after-annual"
+          $procs = Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName, MainWindowTitle
+          ($procs | Format-Table | Out-String) | Write-Output
+          Set-Content -Path "D:\a\act\windows.txt" -Value ($procs | Format-Table | Out-String)
+          $p.Kill()
+
+      - name: relaunch and read the state again
+        shell: pwsh
+        run: |
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
+          $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
+          $exe = Join-Path $inst.InstallLocation "MustanadHost.exe"
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9223'
           $p = Start-Process -FilePath $exe -ArgumentList '--lang','ar' -PassThru
-          Start-Sleep -Seconds 22
+          $page = $null
+          for ($i = 0; $i -lt 25; $i++) {
+            Start-Sleep -Seconds 2
+            try {
+              $targets = Invoke-RestMethod "http://127.0.0.1:9223/json" -TimeoutSec 3
+              $page = $targets | Where-Object { $_.type -eq 'page' } | Select-Object -First 1
+              if ($page) { break }
+            } catch { }
+          }
+          if ($page) {
+            $ws = New-Object System.Net.WebSockets.ClientWebSocket
+            $ws.ConnectAsync([Uri]$page.webSocketDebuggerUrl, [System.Threading.CancellationToken]::None).Wait()
+            $script:i2 = 0
+            $script:i2++
+            $msg = @{ id = $script:i2; method = 'Runtime.evaluate'; params = @{ expression = "(function(){var t=null;try{t=window.__t2?window.__t2.trialInfo():null}catch(x){}return JSON.stringify({trial:t,barVisible:!document.getElementById('trialBar').hidden,pro:!!(window.__storePro)})})()"; returnByValue = $true } } | ConvertTo-Json -Depth 6 -Compress
+            $bytes = [Text.Encoding]::UTF8.GetBytes($msg)
+            $ws.SendAsync([ArraySegment[byte]]::new($bytes), [System.Net.WebSockets.WebSocketMessageType]::Text, $true, [System.Threading.CancellationToken]::None).Wait()
+            $buf = New-Object byte[] 1048576
+            $sb = New-Object System.Text.StringBuilder
+            $val = $null
+            for ($k = 0; $k -lt 6; $k++) {
+              $seg = [ArraySegment[byte]]::new($buf)
+              $res = $ws.ReceiveAsync($seg, [System.Threading.CancellationToken]::None).Result
+              $sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $res.Count)) | Out-Null
+              if ($res.EndOfMessage) {
+                $o = $null
+                try { $o = $sb.ToString() | ConvertFrom-Json } catch { }
+                $sb.Clear() | Out-Null
+                if ($o -and $o.id -eq $script:i2) { $val = $o.result.result.value; break }
+              }
+            }
+            Write-Output ("state after relaunch: " + $val)
+            Set-Content -Path "D:\a\act\state-after-relaunch.json" -Value $val
+          } else { Write-Output "no debug page after relaunch" }
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $bmp.Save("D:\a\act\05-relaunch.png", [System.Drawing.Imaging.ImageFormat]::Png)
-          Write-Output "relaunch screenshot saved"
-          try { $p.Kill() } catch {}
-
-      - name: annual subscription button
-        shell: pwsh
-        run: |
-          $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
-          $exe = Join-Path $inst.InstallLocation "MustanadHost.exe"
-          Add-Type -AssemblyName UIAutomationClient
-          Add-Type -AssemblyName UIAutomationTypes
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type -AssemblyName System.Drawing
-          function Shot($name) {
-            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-            $g = [System.Drawing.Graphics]::FromImage($bmp)
-            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-            $bmp.Save(("D:\a\act\" + $name + ".png"), [System.Drawing.Imaging.ImageFormat]::Png)
-            Write-Output ("shot " + $name)
-          }
-          $p = Start-Process -FilePath $exe -ArgumentList '--lang','ar' -PassThru
-          Start-Sleep -Seconds 22
-          $root = [System.Windows.Automation.AutomationElement]::RootElement
-          $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
-          $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $cond)
-          if (-not $win) { throw "window not found" }
-          $bc = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-          $btns = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $bc)
-          $names = @()
-          foreach ($b in $btns) { $names += $b.Current.Name }
-          Write-Output ("buttons: " + ($names -join " | "))
-          $target = $null
-          foreach ($b in $btns) { if ($b.Current.Name -like "*اشترك*") { $target = $b; break } }
-          if (-not $target) { Write-Output "annual button not visible on this screen"; Shot "06-no-annual"; try { $p.Kill() } catch {}; return }
-          $target.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-          Write-Output "clicked the annual subscription button"
-          Start-Sleep -Seconds 12
-          Shot "07-after-annual"
-          $root2 = [System.Windows.Automation.AutomationElement]::RootElement
-          $all = $root2.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
-          $wins = @()
-          foreach ($w in $all) { try { $wins += ($w.Current.Name + " [" + $w.Current.ProcessId + "]") } catch {} }
-          Write-Output ("top windows: " + ($wins -join " || "))
-          $procs = Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName, MainWindowTitle
-          $procs | Format-Table | Out-String | Write-Output
           try { $p.Kill() } catch {}
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: activate
-          path: |
-            D:/a/act/**
-            D:/a/selftest/**
+          path: D:/a/act/**
