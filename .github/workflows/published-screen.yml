@@ -41,7 +41,7 @@ jobs:
           python ci/bake-plain.py out\www
           dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
           New-Item -ItemType Directory -Force -Path "D:\a\pub\shots" | Out-Null
-          $p = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--buytest','D:\a\pub\shots' -PassThru
+          $p = Start-Process -FilePath (Join-Path $PWD "out\MustanadHost.exe") -ArgumentList '--buytest','D:\a\pub\shots' -PassThru
           $p.WaitForExit(300000) | Out-Null
           Write-Output ("buytest exited=" + $p.HasExited + " code=" + $p.ExitCode)
           if (Test-Path "D:\a\pub\shots\buytest.json") { Get-Content "D:\a\pub\shots\buytest.json" -Raw | Write-Output }
