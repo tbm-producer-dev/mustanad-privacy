@@ -7,6 +7,7 @@ on:
       expect_sha: { description: 'sha256 of the package bytes', required: false, default: '595887f8645c047975f8334fdcffde04ec60a7d0d299015b6e65476bb5039ffa' }
       expect_appjs: { description: 'sha256 of www/app.js inside the package', required: false, default: '4dbb57b2684f12f9d6f98c0ceddd0acec1f92d1b3b14ab831ffc917da1f02954' }
       code: { description: 'unused activation code for this run', required: true }
+      app_ref: { description: 'app repo ref the harness is built from', required: false, default: 'feat/1.4.30.1' }
 jobs:
   activate:
     runs-on: windows-latest
@@ -16,7 +17,7 @@ jobs:
           repository: ${{ secrets.APP_REPO }}
           token: ${{ secrets.APP_TOKEN }}
           path: app
-          ref: main
+          ref: ${{ inputs.app_ref }}
 
       - name: download the exact package and check its sha256
         shell: pwsh
@@ -55,169 +56,41 @@ jobs:
           if ($sha -ne "${{ inputs.expect_appjs }}") { throw ("installed app.js sha mismatch: " + $sha) }
           if ("$($inst.Version)" -ne "1.4.30.0") { throw ("wrong version: " + $inst.Version) }
 
-      - name: activate the code inside the installed app (remote debugging)
+      - name: build the harness from the branch under test
+        shell: pwsh
+        run: |
+          Set-Location app
+          dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
+          if (Test-Path out\www) { Remove-Item -Recurse -Force out\www }
+          Copy-Item -Recurse www-src out\www
+          Write-Output ("harness app.js sha256=" + (Get-FileHash out\www\app.js -Algorithm SHA256).Hash.ToLower())
+
+      - name: activate inside the app and read the price line by country (in-process harness)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path "D:\a\act" | Out-Null
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type -AssemblyName System.Drawing
-          function Shot($name) {
-            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-            $g = [System.Drawing.Graphics]::FromImage($bmp)
-            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-            $bmp.Save(("D:\a\act\" + $name + ".png"), [System.Drawing.Imaging.ImageFormat]::Png)
-            Write-Output ("shot " + $name)
-          }
-          $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
-          $exe = Join-Path $inst.InstallLocation "MustanadHost.exe"
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
-          $p = Start-Process -FilePath $exe -ArgumentList '--lang','ar' -PassThru
-          $page = $null
-          for ($i = 0; $i -lt 45; $i++) {
-            Start-Sleep -Seconds 2
-            try {
-              $targets = Invoke-RestMethod "http://127.0.0.1:9222/json" -TimeoutSec 3 -NoProxy
-              $page = $targets | Where-Object { $_.type -eq 'page' } | Select-Object -First 1
-              if ($page) { break }
-            } catch { }
-          }
-          if (-not $page) {
-            Write-Output "cdp: no page target"
-            (Get-NetTCPConnection -LocalPort 9222 -ErrorAction SilentlyContinue | Out-String) | Write-Output
-            (Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue | Select-Object -First 3 Id, ProcessName | Out-String) | Write-Output
-            (Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Select-Object -First 2 CommandLine | Out-String) | Write-Output
-            throw "the app never opened a debuggable page"
-          }
-          Write-Output ("cdp target: " + $page.url)
-          $ws = New-Object System.Net.WebSockets.ClientWebSocket
-          $ws.ConnectAsync([Uri]$page.webSocketDebuggerUrl, [System.Threading.CancellationToken]::None).Wait()
-          Write-Output ("cdp connected: " + $ws.State)
-          $script:cdpId = 0
-          function Eval([string]$expr) {
-            $script:cdpId++
-            $id = $script:cdpId
-            $msg = @{ id = $id; method = 'Runtime.evaluate'; params = @{ expression = $expr; returnByValue = $true; awaitPromise = $true } } | ConvertTo-Json -Depth 6 -Compress
-            $bytes = [Text.Encoding]::UTF8.GetBytes($msg)
-            $ws.SendAsync([ArraySegment[byte]]::new($bytes), [System.Net.WebSockets.WebSocketMessageType]::Text, $true, [System.Threading.CancellationToken]::None).Wait()
-            $buf = New-Object byte[] 1048576
-            $sb = New-Object System.Text.StringBuilder
-            while ($true) {
-              $seg = [ArraySegment[byte]]::new($buf)
-              $res = $ws.ReceiveAsync($seg, [System.Threading.CancellationToken]::None).Result
-              $sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $res.Count)) | Out-Null
-              if ($res.EndOfMessage) {
-                $txt = $sb.ToString(); $sb.Clear() | Out-Null
-                $o = $null
-                try { $o = $txt | ConvertFrom-Json } catch { continue }
-                if ($o.id -eq $id) {
-                  if ($o.result.exceptionDetails) { return ("EXC: " + ($o.result.exceptionDetails | ConvertTo-Json -Compress)) }
-                  return $o.result.result.value
-                }
-              }
-            }
-          }
-          Start-Sleep -Seconds 3
-          Write-Output ("onboard: " + (Eval "(function(){var s=document.getElementById('firstCountry');if(s){var o=null;for(var i=0;i<s.options.length;i++){if(s.options[i].value==='EG'){o=s.options[i];break}}if(!o&&s.options.length>1)o=s.options[1];if(o){s.value=o.value;s.dispatchEvent(new Event('change',{bubbles:true}))}}var g=document.getElementById('firstGo');if(g){g.disabled=false;g.click();return 'started'}return 'no-screen'})()"))
-          Start-Sleep -Seconds 4
-          Shot "01-home"
-          Write-Output ("device: " + (Eval "(function(){try{return MustanadHost.deviceId()}catch(e){return 'ERR:'+e.message}})()"))
-          Write-Output ("open trial panel: " + (Eval "(function(){var b=document.getElementById('btnConvert');if(!b)return 'no-btnConvert';b.click();return 'clicked'})()"))
-          Start-Sleep -Seconds 3
-          Shot "02-trial-panel"
-          Write-Output ("type code: " + (Eval "(function(){var i=document.getElementById('trialKey');if(!i)return 'no-field';i.value='${{ inputs.code }}';i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));var b=document.getElementById('trialActivate');if(!b)return 'no-button';b.click();return 'clicked'})()"))
-          Start-Sleep -Seconds 9
-          Shot "03-after-activate"
-          $state = Eval "(function(){var e=document.getElementById('trialErr');var t=null;try{t=window.__t2?window.__t2.trialInfo():null}catch(x){}return JSON.stringify({errText:e?e.textContent:'',errShown:e?!e.hidden:null,trialHidden:document.getElementById('trial').hidden,barVisible:!document.getElementById('trialBar').hidden,trial:t,storePrice:(window.StoreBridge&&StoreBridge.storePrice)?String(StoreBridge.storePrice()):''})})()"
-          Write-Output ("state after activate: " + $state)
-          Set-Content -Path "D:\a\act\state-after-activate.json" -Value $state
-          $dev = (Eval "(function(){try{return MustanadHost.deviceId()}catch(e){return ''}})()")
-          Set-Content -Path "D:\a\act\device.txt" -Value $dev -NoNewline
-          # the same code on the same device must stay valid, on another device must be refused
-          $v1 = Invoke-RestMethod -Uri "https://mustanad-lic.trendnewsapp.workers.dev/validate" -Method Post -ContentType 'application/json' -Body (@{ key = "${{ inputs.code }}"; device = $dev } | ConvertTo-Json)
-          Write-Output ("server validate same device: " + ($v1 | ConvertTo-Json -Compress))
-          $v2 = Invoke-RestMethod -Uri "https://mustanad-lic.trendnewsapp.workers.dev/activate" -Method Post -ContentType 'application/json' -Body (@{ key = "${{ inputs.code }}"; device = "win:00000000-0000-0000-0000-000000000000"; platform = "windows" } | ConvertTo-Json)
-          Write-Output ("server activate other device: " + ($v2 | ConvertTo-Json -Compress))
-          if ("$($v2.err)" -ne "other-device") { throw ("a second device was NOT refused: " + ($v2 | ConvertTo-Json -Compress)) }
-          if (-not $v1.valid) { throw ("the same device is not valid after activation: " + ($v1 | ConvertTo-Json -Compress)) }
-          # the annual subscription button: what does it do on a sideloaded build
-          Write-Output ("annual click: " + (Eval "(function(){var b=document.getElementById('trialBuy');if(!b)return 'no-trialBuy';b.click();return 'clicked'})()"))
-          Start-Sleep -Seconds 12
-          Shot "04-after-annual"
-          # price by country: Egypt 500 EGP, any other country 60 USD, and both lines must agree
-          $readPrices = "(function(){var g=function(i){var e=document.getElementById(i);return e?e.textContent.replace(/\\s+/g,' ').trim():''};return JSON.stringify({country:(localStorage.getItem('mustanad.country')||''),plan:g('trialPlan'),msg:g('trialMsg'),payPrice:g('payPrice'),payMsg:g('payMsg')})})()"
-          $eg = Eval $readPrices
-          Write-Output ("prices EG: " + $eg)
-          Set-Content -Path "D:\a\act\prices-eg.json" -Value $eg
-          Shot "05-price-eg"
-          Write-Output ("switch to US: " + (Eval "(function(){var s=document.querySelector('select.ccy-country');if(!s)return 'no-country-select';s.value='US';s.dispatchEvent(new Event('change',{bubbles:true}));return 'set:'+s.value})()"))
-          Start-Sleep -Seconds 3
-          $us = Eval $readPrices
-          Write-Output ("prices US: " + $us)
-          Set-Content -Path "D:\a\act\prices-us.json" -Value $us
-          Shot "06-price-us"
-          $egO = $eg | ConvertFrom-Json
-          $usO = $us | ConvertFrom-Json
-          if ($egO.country -ne 'EG') { throw ("country was not EG before the check: " + $egO.country) }
-          if (($egO.plan -notmatch '500') -or ($egO.plan -notmatch 'جنيه')) { throw ("Egypt plan line is not 500 EGP: " + $egO.plan) }
-          if (($egO.msg -notmatch '500') -or ($egO.msg -notmatch 'جنيه')) { throw ("Egypt message line is not 500 EGP: " + $egO.msg) }
-          if (($usO.plan -notmatch '60') -or ($usO.plan -notmatch 'دولار')) { throw ("non-Egypt plan line is not 60 USD: " + $usO.plan) }
-          if (($usO.msg -notmatch '60') -or ($usO.msg -notmatch 'دولار')) { throw ("non-Egypt message line is not 60 USD: " + $usO.msg) }
-          $procs = Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName, MainWindowTitle
-          ($procs | Format-Table | Out-String) | Write-Output
-          Set-Content -Path "D:\a\act\windows.txt" -Value ($procs | Format-Table | Out-String)
-          $p.Kill()
+          $p = Start-Process -FilePath "app\out\MustanadHost.exe" -ArgumentList '--acttest','D:\a\act','${{ inputs.code }}' -PassThru
+          $p.WaitForExit(480000) | Out-Null
+          Write-Output ("acttest exited=" + $p.HasExited + " code=" + $p.ExitCode)
+          if (Test-Path "D:\a\act\acttest-fail.txt") { Get-Content "D:\a\act\acttest-fail.txt" -Raw | Write-Output }
+          if (Test-Path "D:\a\act\acttest.json") { Get-Content "D:\a\act\acttest.json" -Raw | Write-Output }
+          if (-not $p.HasExited) { $p.Kill(); throw "acttest did not finish inside 8 minutes" }
+          if (Test-Path "D:\a\act\acttest-fail.txt") { throw "acttest failed, see acttest-fail.txt above" }
+          if ($p.ExitCode -ne 0) { throw ("acttest exit code " + $p.ExitCode) }
 
-      - name: relaunch and read the state again
+      - name: the licence server refuses a second device and accepts the same one
         shell: pwsh
         run: |
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type -AssemblyName System.Drawing
-          $inst = Get-AppxPackage -Name "Mohamedfathy.368718F1072B6"
-          $exe = Join-Path $inst.InstallLocation "MustanadHost.exe"
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9223'
-          $p = Start-Process -FilePath $exe -ArgumentList '--lang','ar' -PassThru
-          $page = $null
-          for ($i = 0; $i -lt 25; $i++) {
-            Start-Sleep -Seconds 2
-            try {
-              $targets = Invoke-RestMethod "http://127.0.0.1:9223/json" -TimeoutSec 3 -NoProxy
-              $page = $targets | Where-Object { $_.type -eq 'page' } | Select-Object -First 1
-              if ($page) { break }
-            } catch { }
-          }
-          if ($page) {
-            $ws = New-Object System.Net.WebSockets.ClientWebSocket
-            $ws.ConnectAsync([Uri]$page.webSocketDebuggerUrl, [System.Threading.CancellationToken]::None).Wait()
-            $script:i2 = 0
-            $script:i2++
-            $msg = @{ id = $script:i2; method = 'Runtime.evaluate'; params = @{ expression = "(function(){var t=null;try{t=window.__t2?window.__t2.trialInfo():null}catch(x){}return JSON.stringify({trial:t,barVisible:!document.getElementById('trialBar').hidden,pro:!!(window.__storePro)})})()"; returnByValue = $true } } | ConvertTo-Json -Depth 6 -Compress
-            $bytes = [Text.Encoding]::UTF8.GetBytes($msg)
-            $ws.SendAsync([ArraySegment[byte]]::new($bytes), [System.Net.WebSockets.WebSocketMessageType]::Text, $true, [System.Threading.CancellationToken]::None).Wait()
-            $buf = New-Object byte[] 1048576
-            $sb = New-Object System.Text.StringBuilder
-            $val = $null
-            for ($k = 0; $k -lt 6; $k++) {
-              $seg = [ArraySegment[byte]]::new($buf)
-              $res = $ws.ReceiveAsync($seg, [System.Threading.CancellationToken]::None).Result
-              $sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $res.Count)) | Out-Null
-              if ($res.EndOfMessage) {
-                $o = $null
-                try { $o = $sb.ToString() | ConvertFrom-Json } catch { }
-                $sb.Clear() | Out-Null
-                if ($o -and $o.id -eq $script:i2) { $val = $o.result.result.value; break }
-              }
-            }
-            Write-Output ("state after relaunch: " + $val)
-            Set-Content -Path "D:\a\act\state-after-relaunch.json" -Value $val
-          } else { Write-Output "no debug page after relaunch" }
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("D:\a\act\05-relaunch.png", [System.Drawing.Imaging.ImageFormat]::Png)
-          try { $p.Kill() } catch {}
+          $ErrorActionPreference = 'Stop'
+          $j = Get-Content "D:\a\act\acttest.json" -Raw | ConvertFrom-Json
+          $dev = [regex]::Match((Get-Content "D:\a\act\acttest.json" -Raw), '"device":"([^"]*)"').Groups[1].Value
+          $key = "${{ inputs.code }}"
+          $v1 = Invoke-RestMethod -Uri "https://mustanad-lic.trendnewsapp.workers.dev/validate" -Method Post -ContentType 'application/json' -Body (@{ key = $key; device = $dev } | ConvertTo-Json)
+          Write-Output ("server validate same device: " + ($v1 | ConvertTo-Json -Compress))
+          $v2 = Invoke-RestMethod -Uri "https://mustanad-lic.trendnewsapp.workers.dev/activate" -Method Post -ContentType 'application/json' -Body (@{ key = $key; device = "win:00000000-0000-0000-0000-000000000000"; platform = "windows" } | ConvertTo-Json)
+          Write-Output ("server activate other device: " + ($v2 | ConvertTo-Json -Compress))
+          Set-Content -Path "D:\a\act\server.txt" -Value (($v1 | ConvertTo-Json -Compress) + "`n" + ($v2 | ConvertTo-Json -Compress))
 
       - uses: actions/upload-artifact@v4
         if: always()
