@@ -51,7 +51,7 @@ jobs:
           disable-animations: true
           script: |
             set -x
-            cd app
+            cd "$GITHUB_WORKSPACE/app"
             GITHUB_WORKSPACE=$PWD bash ci/sign-for-emulator.sh 2>&1 | tail -5 || true
             ls -l dist/emulator/*.apk
             APK=$(ls dist/emulator/*.apk | head -1)
