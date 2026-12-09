@@ -6,6 +6,7 @@ on:
       minutes: { description: 'session length in minutes', required: true, default: '65' }
       only: { description: 'comma-separated tool ids for a short diagnostic session', required: false, default: '' }
       screen: { description: 'display size WxH for this session', required: false, default: '1920x1080' }
+      printer: { description: 'install Microsoft Print to PDF and record what handles .pdf', required: false, default: 'false' }
 jobs:
   soak:
     runs-on: windows-latest
@@ -29,6 +30,21 @@ jobs:
           python ci/bake-plain.py out\www
           dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
           Write-Output ("host exe bytes=" + (Get-Item out\MustanadHost.exe).Length)
+      - name: print-to-pdf printer
+        if: inputs.printer == 'true'
+        shell: pwsh
+        run: |
+          Write-Output "--- before"
+          Get-Printer | Format-Table Name,DriverName,PortName -AutoSize | Out-String | Write-Output
+          try { Enable-WindowsOptionalFeature -Online -FeatureName Printing-PrintToPDFServices-Features -All -NoRestart -ErrorAction Stop | Out-Null; Write-Output "feature enabled" } catch { Write-Output ("feature failed: " + $_.Exception.Message) }
+          try { Add-PrinterDriver -Name "Microsoft Print To PDF" -ErrorAction Stop; Write-Output "driver added" } catch { Write-Output ("driver failed: " + $_.Exception.Message) }
+          try { Add-Printer -Name "Microsoft Print to PDF" -DriverName "Microsoft Print To PDF" -PortName "PORTPROMPT:" -ErrorAction Stop; Write-Output "printer added" } catch { Write-Output ("printer failed: " + $_.Exception.Message) }
+          Write-Output "--- after"
+          Get-Printer | Format-Table Name,DriverName,PortName -AutoSize | Out-String | Write-Output
+          Write-Output "--- what handles .pdf"
+          cmd /c assoc .pdf
+          try { Write-Output ("userchoice=" + (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.pdf\UserChoice' -ErrorAction Stop).ProgId) } catch { Write-Output "no .pdf userchoice" }
+          try { Write-Output ("classes=" + (Get-ItemProperty 'HKCR:\SystemFileAssociations\.pdf\shell\print\command' -ErrorAction Stop).'(default)') } catch { Write-Output "no .pdf print verb in SystemFileAssociations" }
       - name: screen
         shell: pwsh
         run: |
