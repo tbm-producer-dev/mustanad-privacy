@@ -39,8 +39,9 @@ jobs:
           dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -p:DefineConstants=MUSTANAD_TEST_HOOK -o out
           Copy-Item "$env:GITHUB_WORKSPACE\app\out\MustanadHost.exe" "D:\a\rp\layout\MustanadHost.exe" -Force
           Get-ChildItem "$env:GITHUB_WORKSPACE\app\out" -Filter *.dll | ForEach-Object { Copy-Item $_.FullName "D:\a\rp\layout\" -Force }
-          Remove-Item -Recurse -Force "D:\a\rp\layout\www" -ErrorAction SilentlyContinue
-          Copy-Item -Recurse "$env:GITHUB_WORKSPACE\app\out\www" "D:\a\rp\layout\www"
+          # local-prepare already staged layout\www from www-src and baked the hashes for exactly those
+          # files. Replacing it with out\www afterwards left the exe holding hashes of a www that was no
+          # longer there, the app refused its own www, and the reminder test never ran (run 48432296960).
           $lay = "D:\a\rp\layout"
           Add-Type -AssemblyName System.Drawing
           $bmp = New-Object System.Drawing.Bitmap 300, 300
