@@ -55,27 +55,33 @@ jobs:
           ls -l dist/emulator/
 
       - name: device run
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 30
-          target: default
-          arch: x86_64
-          profile: pixel_2
-          disable-animations: true
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
-          script: |
-            bash ci/run-emulator-test.sh || true
-            echo "== notifications the app posted"
-            adb shell dumpsys notification --noredact > dumpsys-notification.txt 2>&1 || true
-            grep -iE "arabicpdf|mustanad|مستند" dumpsys-notification.txt | head -40 || true
-            echo "== alarms scheduled for the app"
-            adb shell dumpsys alarm > dumpsys-alarm.txt 2>&1 || true
-            grep -iE "arabicpdf" dumpsys-alarm.txt | head -30 || true
-            echo "== downloads on the device"
-            adb shell ls -l /sdcard/Download/ | tail -20 || true
-            mkdir -p device-downloads
-            adb pull /sdcard/Download/. device-downloads/ 2>&1 | tail -5 || true
-            ls -l device-downloads || true
+        env:
+          ANDROID_I_WANT_MY_TCG: 'yes'
+        run: |
+          set -o pipefail
+          AVDM=$(ls $ANDROID_HOME/cmdline-tools/*/bin/avdmanager | head -1)
+          echo "no" | "$AVDM" create avd -n test30 -k "system-images;android-30;default;x86_64" -d pixel_2 --force
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test30 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > /tmp/emu.log 2>&1 &
+          adb wait-for-device
+          b=""
+          for i in $(seq 1 120); do b=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r'); [ "$b" = "1" ] && break; sleep 5; done
+          echo "boot_completed=$b"
+          tail -5 /tmp/emu.log || true
+          adb devices
+          adb shell settings put global window_animation_scale 0 || true
+          bash ci/run-emulator-test.sh 2>&1 | tail -60 || true
+          echo "== notifications the app posted"
+          adb shell dumpsys notification --noredact > dumpsys-notification.txt 2>&1 || true
+          grep -iE "arabicpdf|mustanad" dumpsys-notification.txt | head -40 || true
+          echo "== alarms scheduled for the app"
+          adb shell dumpsys alarm > dumpsys-alarm.txt 2>&1 || true
+          grep -iE "arabicpdf" dumpsys-alarm.txt | head -30 || true
+          echo "== downloads on the device"
+          adb shell ls -l /sdcard/Download/ | tail -20 || true
+          mkdir -p device-downloads
+          adb pull /sdcard/Download/. device-downloads/ 2>&1 | tail -5 || true
+          ls -l device-downloads || true
+          adb exec-out screencap -p > device-screen.png || true
 
       - uses: actions/upload-artifact@v4
         if: always()
