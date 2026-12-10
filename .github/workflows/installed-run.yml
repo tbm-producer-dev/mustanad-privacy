@@ -28,7 +28,11 @@ jobs:
           Set-ItemProperty -Path $k -Name AllowAllTrustedApps -Value 1 -Type DWord
           Set-ItemProperty -Path $k -Name AllowDevelopmentWithoutDevLicense -Value 1 -Type DWord
           cd app
-          python ci/local-prepare.py www-src "D:\a\ir\layout"
+          # local-prepare copies the CONTENTS of the source dir into the stage dir. Staging straight into
+          # the layout root put index.html and app.js.enc at the package root, the app looked for
+          # <package>\www, found nothing, wrote "REFUSED: www directory is missing" and exited with 3 -
+          # a silent dead icon (run 48444081288, msix www count: 0).
+          python ci/local-prepare.py www-src "D:\a\ir\layout\www"
           dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -p:DefineConstants=MUSTANAD_TEST_HOOK -o out
           Copy-Item "$env:GITHUB_WORKSPACE\app\out\MustanadHost.exe" "D:\a\ir\layout\MustanadHost.exe" -Force
           Get-ChildItem "$env:GITHUB_WORKSPACE\app\out" -Filter *.dll | ForEach-Object { Copy-Item $_.FullName "D:\a\ir\layout\" -Force }
