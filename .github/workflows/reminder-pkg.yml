@@ -99,7 +99,13 @@ jobs:
           if ($pfx) {
             $pkgMd = Join-Path $env:LOCALAPPDATA ("Packages\" + $pfx + "\LocalCache\Local\MustanadPro")
             New-Item -ItemType Directory -Force -Path $pkgMd | Out-Null
-            Set-Content -Path (Join-Path $pkgMd "test-mode.txt") -Value @("reminderstest", "D:\a\rp\rem") -Encoding UTF8
+            # The output dir goes inside the package's own LocalCache: a packaged app writes there
+            # without argument, and the empty D:\a\rp\rem in run 48435793480 is what made the next
+            # question "did it write nowhere or never run".
+            $pkgOut = Join-Path $env:LOCALAPPDATA ("Packages\" + $pfx + "\LocalCache\Local\MustanadRem")
+            New-Item -ItemType Directory -Force -Path $pkgOut | Out-Null
+            Set-Content -Path (Join-Path $pkgMd "test-mode.txt") -Value @("reminderstest", $pkgOut) -Encoding UTF8
+            Write-Output ("packaged output dir: " + $pkgOut)
             Write-Output ("packaged mode file: " + (Join-Path $pkgMd "test-mode.txt") + " exists=" + (Test-Path (Join-Path $pkgMd "test-mode.txt")))
           } else { Write-Output "no registered package yet, packaged mode file not written" }
           Get-Content (Join-Path $md "test-mode.txt") | Write-Output
@@ -146,7 +152,11 @@ jobs:
           "@
           $appPid = [Launcher]::Launch("$pfn!App")
           Write-Output ("activated pid=" + $appPid)
-          $out = "D:\a\rp\rem\reminderstest.json"
+          $pkgOut = Join-Path $env:LOCALAPPDATA ("Packages\" + $pfn + "\LocalCache\Local\MustanadRem")
+          $out = Join-Path $pkgOut "reminderstest.json"
+          Write-Output ("looking for: " + $out)
+          $alt = "D:\a\rp\rem\reminderstest.json"
+          if (Test-Path $alt) { Copy-Item $alt $out -Force }
           for ($i=0; $i -lt 40; $i++) { if (Test-Path $out) { break }; Start-Sleep -Seconds 5 }
           if (Test-Path $out) { Write-Output "reminderstest.json arrived"; Get-Content $out -Raw | Write-Output }
           else { throw "reminderstest.json NOT produced within 200s: the app never ran the reminder test, so this run proves nothing" }
