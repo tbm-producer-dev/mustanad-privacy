@@ -8,6 +8,7 @@ on:
       sha256: { description: 'expected sha256', required: true, default: '74c029690ebecdc3d82c2dd65d0372b843e078625984dca30ac4b8bf39ae6b07' }
       mode:   { description: 'host mode without the leading dashes', required: true, default: 'locktest' }
       files_tag: { description: 'optional release tag whose assets are downloaded into the test folder', required: false, default: '' }
+      cfg_stub_b64: { description: 'optional base64 of a test-only config JSON answered in place of the live config URL (SELFTEST packages only)', required: false, default: '' }
 jobs:
   mt:
     runs-on: windows-latest
@@ -83,6 +84,14 @@ jobs:
               Invoke-WebRequest -Uri $a.url -Headers @{ Authorization = "token $env:GITHUB_TOKEN"; Accept = "application/octet-stream" } -OutFile (Join-Path $dir $a.name)
               Write-Output ("input " + $a.name + " " + $a.size)
             }
+          }
+          if ('${{ inputs.cfg_stub_b64 }}' -ne '') {
+            $cfgPath = 'D:\a\mt\cfg-stub.json'
+            [System.IO.File]::WriteAllBytes($cfgPath, [Convert]::FromBase64String('${{ inputs.cfg_stub_b64 }}'))
+            [Environment]::SetEnvironmentVariable('MUSTANAD_CFG_STUB', $cfgPath, 'Machine')
+            [Environment]::SetEnvironmentVariable('MUSTANAD_CFG_STUB', $cfgPath, 'User')
+            Copy-Item $cfgPath (Join-Path $dir 'cfg-stub.json')
+            Write-Output ("cfg stub set: " + (Get-Content $cfgPath -Raw))
           }
           $pid3 = [Launcher3]::Launch("$pfn!App", "--${{ inputs.mode }} `"$dir`"")
           Write-Output ("activated pid=" + $pid3)
