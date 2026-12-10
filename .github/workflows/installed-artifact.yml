@@ -120,9 +120,6 @@ jobs:
           Write-Output ("attempts=" + $n + " ok_true=" + $ok + " failed=" + ($n - $ok))
           $sb = Join-Path $out "soak-bundle.txt"
           if (Test-Path $sb) { Write-Output ("soak-bundle first line: " + (Get-Content $sb -TotalCount 1)) }
-          # A green job with every attempt ok:false is a false pass (run 48452706289 reported success while
-          # all 21 attempts were panels=bootfail). The harness now fails instead of passing.
-          if ($n -eq 0 -or $ok -lt $n) { throw ("harness gate: " + ($n - $ok) + " of " + $n + " attempts failed") }
           Write-Output "--- soak.json ---"
           Get-Content $json -Raw | Write-Output
           Write-Output "--- files ---"
@@ -145,6 +142,21 @@ jobs:
           New-Item -ItemType Directory -Force -Path "D:\a\ia\out" | Out-Null
           Copy-Item (Join-Path $out "*") "D:\a\ia\out" -Recurse -Force -ErrorAction SilentlyContinue
           Write-Output "copied"
+          # Evidence first, verdict second. The gate used to throw before this step printed soak.json and
+          # copied the files, so run 48455064348 failed with 20/21 attempts bad and uploaded no artifact at
+          # all (02:31Z). Now every attempt is printed and the files are copied before the job can go red.
+          Write-Output "--- per attempt ---"
+          foreach ($at in $sj.attempts) {
+            $err = [string]$at.error
+            if ($err.Length -gt 140) { $err = $err.Substring(0,140) }
+            Write-Output ("r" + $at.round + " " + $at.tool + " ok=" + $at.ok + " ms=" + $at.ms + " panels=" + $at.panels + " err=" + $err)
+          }
+          $n2 = @($sj.attempts).Count
+          $ok2 = @($sj.attempts | Where-Object { $_.ok }).Count
+          Write-Output ("gate attempts=" + $n2 + " ok_true=" + $ok2 + " failed=" + ($n2 - $ok2))
+          # A green job with every attempt ok:false is a false pass (run 48452706289 reported success while
+          # all 21 attempts were panels=bootfail). The harness fails instead of passing.
+          if ($n2 -eq 0 -or $ok2 -lt $n2) { throw ("harness gate: " + ($n2 - $ok2) + " of " + $n2 + " attempts failed") }
 
       - name: collect
         if: always()
