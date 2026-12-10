@@ -8,7 +8,7 @@ on:
       tag:      { description: 'release tag holding the package', required: true, default: 'pkg-1.4.44.0' }
       asset:    { description: 'asset file name', required: true, default: 'MustanadPro-0.4.50-1.4.44.0.msix' }
       sha256:   { description: 'expected sha256 of the asset', required: true }
-      files_tag:{ description: 'release tag holding the real Office files', required: true, default: 'realfiles-2026-12-10' }
+      files_tag: { description: 'release tag holding the real Office files', required: true, default: 'realfiles-2026-12-10' }
 jobs:
   office:
     runs-on: windows-latest
