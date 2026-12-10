@@ -76,8 +76,11 @@ jobs:
           if (Test-Path 'ci\sample.pdf') { Copy-Item 'ci\sample.pdf' $dir }
           $pid3 = [Launcher3]::Launch("$pfn!App", "--${{ inputs.mode }} `"$dir`"")
           Write-Output ("activated pid=" + $pid3)
-          $deadline = (Get-Date).AddMinutes(9)
-          while ((Get-Date) -lt $deadline -and -not (Get-ChildItem -Path $dir -Filter *.json -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 5 }
+          # Every mode exits on its own when it has finished. Waiting for the process, not for the first
+          # file, is what stops a multi-pass mode being killed after pass one (runs 48504975189/83089).
+          $deadline = (Get-Date).AddMinutes(11)
+          while ((Get-Date) -lt $deadline -and (Get-Process MustanadHost -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 5 }
+          Start-Sleep -Seconds 3
           Get-ChildItem $dir | Select-Object Name, Length | Write-Output
           Get-ChildItem $dir -Filter *.json | ForEach-Object { Write-Output ("--- " + $_.Name + " ---"); Get-Content $_.FullName | Write-Output }
           if (Test-Path (Join-Path $dir 'host-diag.txt')) { Write-Output "--- host-diag ---"; Get-Content (Join-Path $dir 'host-diag.txt') | Select-Object -Last 40 | Write-Output }
