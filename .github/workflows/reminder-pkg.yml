@@ -152,6 +152,24 @@ jobs:
           "@
           $appPid = [Launcher]::Launch("$pfn!App")
           Write-Output ("activated pid=" + $appPid)
+          Start-Sleep -Seconds 8
+          Write-Output "--- process 8s after activation ---"
+          Get-Process MustanadHost -ErrorAction SilentlyContinue | Select-Object Id,StartTime,Responding | Format-Table | Out-String | Write-Output
+          Write-Output "--- app crash / error events (last 15 min) ---"
+          try {
+            Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-15)} -ErrorAction Stop |
+              Where-Object { $_.Message -match 'MustanadHost|MustanadPro' } | Select-Object -First 6 | ForEach-Object {
+                $m = ($_.Message -replace "`r?`n", " ")
+                if ($m.Length -gt 350) { $m = $m.Substring(0,350) }
+                Write-Output ("EV " + $_.ProviderName + " id=" + $_.Id + " " + $_.TimeCreated.ToString("HH:mm:ss") + " :: " + $m)
+              }
+          } catch { Write-Output ("no app events readable: " + $_.Exception.Message) }
+          Write-Output "--- package LocalCache tree (first 40) ---"
+          Get-ChildItem -Recurse -Force (Join-Path $env:LOCALAPPDATA ("Packages\" + $pfn + "\LocalCache\Local")) -ErrorAction SilentlyContinue |
+            Select-Object -First 40 FullName,Length,LastWriteTime | Format-Table -AutoSize | Out-String | Write-Output
+          Write-Output "--- any log/txt/json under the package profile ---"
+          Get-ChildItem -Recurse -Force (Join-Path $env:LOCALAPPDATA ("Packages\" + $pfn)) -Include *.log,*.txt,*.json -ErrorAction SilentlyContinue |
+            Select-Object -First 25 FullName,Length | Format-Table -AutoSize | Out-String | Write-Output
           $pkgOut = Join-Path $env:LOCALAPPDATA ("Packages\" + $pfn + "\LocalCache\Local\MustanadRem")
           $out = Join-Path $pkgOut "reminderstest.json"
           Write-Output ("looking for: " + $out)
