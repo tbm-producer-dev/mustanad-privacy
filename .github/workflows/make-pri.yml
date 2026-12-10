@@ -52,8 +52,16 @@ jobs:
           Get-ChildItem -Recurse $stage | ForEach-Object { Write-Output ($_.FullName + ' ' + $_.Length) }
           & $mp createconfig /cf 'D:\a\pri\priconfig.xml' /dq en-US /o
           if ($LASTEXITCODE -ne 0) { throw "createconfig rc=$LASTEXITCODE" }
+          # autoResourcePackage splits every non-default language into its own resources.language-<x>.pri,
+          # which is meant for separate language resource packages. This is ONE package carrying both
+          # languages, so that split is turned off and both candidates land in resources.pri.
+          $cfg = Get-Content 'D:\a\pri\priconfig.xml' -Raw
+          $cfg = $cfg -replace '<autoResourcePackage\s+qualifier="Language"\s*/>', ''
+          Set-Content -Path 'D:\a\pri\priconfig.xml' -Value $cfg -Encoding utf8
+          Select-String -Path 'D:\a\pri\priconfig.xml' -Pattern 'autoResourcePackage' | ForEach-Object { Write-Output $_.Line }
           & $mp new /pr $stage /cf 'D:\a\pri\priconfig.xml' /of 'D:\a\pri\resources.pri' /in 'Mohamedfathy.368718F1072B6' /o
           if ($LASTEXITCODE -ne 0) { throw "makepri new rc=$LASTEXITCODE" }
+          Get-ChildItem 'D:\a\pri\*.pri' | ForEach-Object { Write-Output ("pri output: " + $_.Name + " " + $_.Length + " bytes") }
           Get-Item 'D:\a\pri\resources.pri' | ForEach-Object { Write-Output ("resources.pri " + $_.Length + " bytes") }
           (Get-FileHash 'D:\a\pri\resources.pri' -Algorithm SHA256).Hash.ToLower()
 
