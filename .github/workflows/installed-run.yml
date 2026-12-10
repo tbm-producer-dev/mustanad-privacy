@@ -82,6 +82,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw ("packer failed rc=" + $LASTEXITCODE) }
           if (-not (Test-Path "D:\a\ir\MustanadTest.msix")) { throw "pack produced no msix" }
           Write-Output ("packed bytes=" + (Get-Item "D:\a\ir\MustanadTest.msix").Length)
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $z = [System.IO.Compression.ZipFile]::OpenRead("D:\a\ir\MustanadTest.msix")
+          $names = $z.Entries | ForEach-Object { $_.FullName }
+          Write-Output ("msix entries=" + $names.Count)
+          Write-Output ("msix has www/app.js.enc: " + ($names -contains "www/app.js.enc"))
+          Write-Output ("msix www count: " + (($names | Where-Object { $_ -like 'www/*' }).Count))
+          $z.Dispose()
           # throwaway certificate: generated here, used here, deleted here. It is not the store identity
           # and no real signing key is read, moved or used.
           $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=MustanadTest" -KeyUsage DigitalSignature `
@@ -146,6 +153,12 @@ jobs:
           Write-Output ("activated pid=" + $pid2)
           $json = Join-Path $out "soak.json"
           for ($i=0; $i -lt 60; $i++) { if (Test-Path $json) { break }; Start-Sleep -Seconds 5 }
+          $cache = Join-Path $env:LOCALAPPDATA ("Packages\" + $pfn + "\LocalCache\Local")
+          foreach ($p in @((Join-Path $out "fatal.txt"), (Join-Path $cache "MustanadPro\fatal.txt"))) {
+            if (Test-Path $p) { Write-Output ("FATAL FOUND " + $p + " :: " + (Get-Content $p -Raw)) }
+          }
+          Write-Output "--- package LocalCache tree ---"
+          Get-ChildItem -Recurse -Force $cache -ErrorAction SilentlyContinue | Select-Object -First 40 FullName,Length | Format-Table -AutoSize | Out-String | Write-Output
           if (-not (Test-Path $json)) {
             Get-Process MustanadHost -ErrorAction SilentlyContinue | Select-Object Id,StartTime | Format-Table | Out-String | Write-Output
             Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue |
