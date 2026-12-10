@@ -1,0 +1,95 @@
+name: tampertest
+on:
+  workflow_dispatch:
+    inputs:
+      tag:    { description: 'release tag', required: true, default: 'pkg-1.4.45.1' }
+      asset:  { description: 'asset name', required: true, default: 'MustanadPro-0.4.50-1.4.45.1-tamper.msix' }
+      sha256: { description: 'expected sha256', required: true, default: 'dfd4db5df78b4c946a7e8d576c842de731a415b3a1289e1d4f5b3e0db3686a02' }
+jobs:
+  tt:
+    runs-on: windows-latest
+    steps:
+      - name: fetch the tampered package and prove its hash
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path "D:\a\tt" | Out-Null
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ inputs.tag }}" -Headers @{ Authorization = "token $env:GITHUB_TOKEN" }
+          $a = $rel.assets | Where-Object { $_.name -eq "${{ inputs.asset }}" }
+          if (-not $a) { throw "asset not found" }
+          $pkg = "D:\a\tt\${{ inputs.asset }}"
+          Invoke-WebRequest -Uri $a.url -Headers @{ Authorization = "token $env:GITHUB_TOKEN"; Accept = "application/octet-stream" } -OutFile $pkg
+          $got = (Get-FileHash $pkg -Algorithm SHA256).Hash.ToLower()
+          Write-Output ("package bytes=" + (Get-Item $pkg).Length + " sha256=" + $got)
+          if ($got -ne "${{ inputs.sha256 }}") { throw "hash mismatch: $got" }
+      - name: sign with a throwaway certificate and install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"
+          New-Item -Path $k -Force | Out-Null
+          Set-ItemProperty -Path $k -Name AllowAllTrustedApps -Value 1 -Type DWord
+          Set-ItemProperty -Path $k -Name AllowDevelopmentWithoutDevLicense -Value 1 -Type DWord
+          $pkg = "D:\a\tt\${{ inputs.asset }}"
+          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=0E17E408-2310-4A8A-AB57-78F0DF581E23" -KeyUsage DigitalSignature -FriendlyName "Mustanad throwaway test signing" -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3","2.5.29.19={text}")
+          $pw = ConvertTo-SecureString -String "throwaway" -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath "D:\a\tt\test.pfx" -Password $pw | Out-Null
+          Import-PfxCertificate -FilePath "D:\a\tt\test.pfx" -CertStoreLocation "Cert:\LocalMachine\Root" -Password $pw | Out-Null
+          Import-PfxCertificate -FilePath "D:\a\tt\test.pfx" -CertStoreLocation "Cert:\LocalMachine\TrustedPeople" -Password $pw | Out-Null
+          $st = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like '*x64*' } | Select-Object -First 1
+          & $st.FullName sign /fd SHA256 /a /f "D:\a\tt\test.pfx" /p "throwaway" $pkg
+          if ($LASTEXITCODE -ne 0) { throw "sign failed" }
+          Add-AppxPackage -Path $pkg -ForceApplicationShutdown -ErrorAction Stop
+          $p = Get-AppxPackage | Where-Object { $_.PackageFamilyName -like 'Mohamedfathy.368718F1072B6*' }
+          if (-not $p) { throw "package did not install" }
+          Write-Output ("installed " + $p.PackageFullName + " Version=" + $p.Version)
+      - name: launch it and photograph what the person sees
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Get-AppxPackage | Where-Object { $_.PackageFamilyName -like 'Mohamedfathy.368718F1072B6*' }
+          $pfn = $p.PackageFamilyName
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          public interface IAppAct3 { int ActivateApplication([In] string appUserModelId, [In] string arguments, [In] int options, [Out] out uint processId); }
+          [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
+          public class AppActMgr3 { }
+          public static class Launcher3 {
+            public static uint Launch(string aumid, string args) {
+              var m = (IAppAct3)new AppActMgr3();
+              uint pid; int hr = m.ActivateApplication(aumid, args, 0, out pid);
+              if (hr != 0) throw new COMException("ActivateApplication failed", hr);
+              return pid;
+            }
+          }
+          "@
+          $dir = "D:\a\tt\tamper"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $pid3 = [Launcher3]::Launch("$pfn!App", "--hardtest `"$dir`"")
+          Write-Output ("activated pid=" + $pid3)
+          $fatal = Join-Path $dir 'fatal.txt'
+          $deadline = (Get-Date).AddMinutes(3)
+          while ((Get-Date) -lt $deadline -and -not (Test-Path $fatal)) { Start-Sleep -Seconds 3 }
+          Start-Sleep -Seconds 5
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $b = New-Object System.Drawing.Bitmap([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width, [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)
+          $g = [System.Drawing.Graphics]::FromImage($b)
+          $g.CopyFromScreen(0, 0, 0, 0, $b.Size)
+          $b.Save("$dir\desktop.png")
+          $g.Dispose(); $b.Dispose()
+          if (Test-Path $fatal) { Write-Output ("fatal.txt: " + (Get-Content $fatal -Raw)) } else { Write-Output "NO fatal.txt - the app did not refuse" }
+          $ran = Test-Path (Join-Path $dir 'hardtest.json')
+          Write-Output ("hardtest.json exists=" + $ran + " (must be false)")
+          Get-Process MustanadHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not (Test-Path $fatal)) { throw "the tampered package was not refused" }
+          if ($ran) { throw "the tampered package reached the page" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tampertest
+          path: D:\a\tt\tamper
