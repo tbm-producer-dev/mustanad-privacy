@@ -99,6 +99,16 @@ jobs:
             }
           }
           "@
+          # Without MP_TEST_DL the host answers saveFile with a SaveFileDialog and waits for a human, so
+          # every tool that saves a result hangs with its progress dialog up and no JS error - exactly the
+          # 9-of-9 signature of run 48461923198. The unpackaged round always set this variable; this
+          # workflow did not. The packaged app is activated by the shell, so the variable has to be set at
+          # user scope for it to inherit.
+          $dl = "D:\a\ia\dl"
+          New-Item -ItemType Directory -Force -Path $dl | Out-Null
+          [Environment]::SetEnvironmentVariable("MP_TEST_DL", $dl, "User")
+          [Environment]::SetEnvironmentVariable("MP_TEST_DL", $dl, "Machine")
+          Write-Output ("MP_TEST_DL=" + [Environment]::GetEnvironmentVariable("MP_TEST_DL","Machine"))
           $pid3 = [Launcher3]::Launch("$pfn!App", "--soak `"$out`" ${{ inputs.minutes }}")
           Write-Output ("activated pid=" + $pid3)
           $json = Join-Path $out "soak.json"
