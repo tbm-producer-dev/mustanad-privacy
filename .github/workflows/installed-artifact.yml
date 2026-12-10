@@ -83,6 +83,10 @@ jobs:
             $hit = Get-ChildItem "$env:GITHUB_WORKSPACE\app" -Recurse -Filter $f -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($hit) { Copy-Item $hit.FullName $out -Force; Write-Output ("staged " + $f + " " + $hit.Length) } else { Write-Output ("missing " + $f) }
           }
+          # A real QR (payload MUSTANAD-QR-TEST-2026) so the QR tool is proved instead of being handed a
+          # picture with no code in it. The host reads <soakdir>\qr.png when it is there.
+          $qrs = Get-ChildItem "$env:GITHUB_WORKSPACE\app" -Recurse -Filter "qr.png" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($qrs) { Copy-Item $qrs.FullName $out -Force; Write-Output ("staged qr.png " + $qrs.Length) } else { Write-Output "missing qr.png" }
           Add-Type -TypeDefinition @"
           using System;
           using System.Runtime.InteropServices;
