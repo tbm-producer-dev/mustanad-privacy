@@ -7,6 +7,7 @@ on:
       asset:  { description: 'asset name', required: true, default: 'MustanadPro-0.4.50-1.4.46.0.msix' }
       sha256: { description: 'expected sha256', required: true, default: '74c029690ebecdc3d82c2dd65d0372b843e078625984dca30ac4b8bf39ae6b07' }
       mode:   { description: 'host mode without the leading dashes', required: true, default: 'locktest' }
+      files_tag: { description: 'optional release tag whose assets are downloaded into the test folder', required: false, default: '' }
 jobs:
   mt:
     runs-on: windows-latest
@@ -74,11 +75,18 @@ jobs:
           $dir = "D:\a\mt\res"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           if (Test-Path 'ci\sample.pdf') { Copy-Item 'ci\sample.pdf' $dir }
+          if ('${{ inputs.files_tag }}' -ne '') {
+            $fr = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ inputs.files_tag }}" -Headers @{ Authorization = "token $env:GITHUB_TOKEN" }
+            foreach ($a in $fr.assets) {
+              Invoke-WebRequest -Uri $a.url -Headers @{ Authorization = "token $env:GITHUB_TOKEN"; Accept = "application/octet-stream" } -OutFile (Join-Path $dir $a.name)
+              Write-Output ("input " + $a.name + " " + $a.size)
+            }
+          }
           $pid3 = [Launcher3]::Launch("$pfn!App", "--${{ inputs.mode }} `"$dir`"")
           Write-Output ("activated pid=" + $pid3)
           # Every mode exits on its own when it has finished. Waiting for the process, not for the first
           # file, is what stops a multi-pass mode being killed after pass one (runs 48504975189/83089).
-          $deadline = (Get-Date).AddMinutes(11)
+          $deadline = (Get-Date).AddMinutes(26)
           while ((Get-Date) -lt $deadline -and (Get-Process MustanadHost -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 5 }
           Start-Sleep -Seconds 3
           Get-ChildItem $dir | Select-Object Name, Length | Write-Output
