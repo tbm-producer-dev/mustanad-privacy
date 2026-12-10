@@ -57,19 +57,19 @@ jobs:
           Get-Item 'D:\a\pri\resources.pri' | ForEach-Object { Write-Output ("resources.pri " + $_.Length + " bytes") }
           (Get-FileHash 'D:\a\pri\resources.pri' -Algorithm SHA256).Hash.ToLower()
 
-      - name: the PRI must answer the name in both languages
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          python app\ci\verify-pri.py --dump 'D:\a\pri\pri-dump.xml'
-          if ($LASTEXITCODE -ne 0) { throw "verify-pri failed: the PRI is not usable" }
-
       - name: dump the pri so the strings can be read without Windows
         shell: pwsh
         run: |
           $mp = $env:MAKEPRI
           & $mp dump /if 'D:\a\pri\resources.pri' /of 'D:\a\pri\pri-dump.xml' /o 2>&1 | Out-String
           if (Test-Path 'D:\a\pri\pri-dump.xml') { Get-Content 'D:\a\pri\pri-dump.xml' -Raw | Select-Object -First 1 }
+
+      - name: the PRI must answer the name in both languages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python app\ci\verify-pri.py --dump 'D:\a\pri\pri-dump.xml'
+          if ($LASTEXITCODE -ne 0) { throw "verify-pri failed: the PRI is not usable" }
 
       - uses: actions/upload-artifact@v4
         with:
