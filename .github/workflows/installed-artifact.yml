@@ -69,6 +69,27 @@ jobs:
           if (-not $p) { throw "package did not install" }
           Write-Output ("installed " + $p.PackageFullName + " PFN=" + $p.PackageFamilyName + " SignatureKind=" + $p.SignatureKind + " Version=" + $p.Version)
 
+      - name: the app name on screen is plain text, in both languages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fam = (Get-AppxPackage | Where-Object { $_.PackageFamilyName -like 'Mohamedfathy.368718F1072B6*' }).PackageFamilyName
+          $want = @{ 'en-US' = 'Mustanad Pro'; 'ar-EG' = 'مُسْتَنَد برو' }
+          foreach ($lang in @('en-US','ar-EG')) {
+            $switched = $true
+            try { Set-WinUserLanguageList -LanguageList $lang -Force -ErrorAction Stop } catch { $switched = $false; Write-Output ("lang=" + $lang + " language switch failed: " + $_.Exception.Message) }
+            $name = ''
+            for ($i = 0; $i -lt 12 -and -not $name; $i++) {
+              Start-Sleep -Seconds 5
+              $name = (Get-StartApps | Where-Object { $_.AppID -like "$fam*" } | Select-Object -First 1).Name
+            }
+            Write-Output ("lang=" + $lang + " displayed=[" + $name + "]")
+            if (-not $name) { throw "no Start menu entry for $fam - the display name cannot be read" }
+            if ($name -match 'ms-resource') { throw ("the screen shows an unresolved resource string: " + $name) }
+            if (-not $switched) { Write-Output ("lang=" + $lang + " NOT VERIFIED - the display language could not be changed on this runner"); continue }
+            if ($name -ne $want[$lang]) { throw ("displayed name for " + $lang + " is [" + $name + "] but the manifest asks for [" + $want[$lang] + "]") }
+          }
+
       - name: run the full round inside the installed package
         shell: pwsh
         run: |
