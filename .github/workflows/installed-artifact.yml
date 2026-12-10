@@ -63,7 +63,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $pkg = "D:\a\ia\${{ inputs.asset }}"
           Add-AppxPackage -Path $pkg -ForceApplicationShutdown -ErrorAction Stop
-          $p = Get-AppxPackage | Where-Object { $_.Name -like '*Mustanad*' }
+          # The real package identity is Mohamedfathy.368718F1072B6, so a '*Mustanad*' name filter found nothing
+          # and the job reported 'package did not install' after a successful Add-AppxPackage (run 48446450899).
+          $p = Get-AppxPackage | Where-Object { $_.PackageFamilyName -like 'Mohamedfathy.368718F1072B6*' }
           if (-not $p) { throw "package did not install" }
           Write-Output ("installed " + $p.PackageFullName + " PFN=" + $p.PackageFamilyName + " SignatureKind=" + $p.SignatureKind + " Version=" + $p.Version)
 
@@ -71,7 +73,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $p = Get-AppxPackage | Where-Object { $_.Name -like '*Mustanad*' }
+          # The real package identity is Mohamedfathy.368718F1072B6, so a '*Mustanad*' name filter found nothing
+          # and the job reported 'package did not install' after a successful Add-AppxPackage (run 48446450899).
+          $p = Get-AppxPackage | Where-Object { $_.PackageFamilyName -like 'Mohamedfathy.368718F1072B6*' }
           $pfn = $p.PackageFamilyName
           $out = Join-Path $env:LOCALAPPDATA ("Packages\" + $pfn + "\LocalCache\Local\soak")
           New-Item -ItemType Directory -Force -Path $out | Out-Null
