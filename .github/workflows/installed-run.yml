@@ -108,8 +108,10 @@ jobs:
           if (-not $p) { throw "package did not install" }
           Write-Output ("installed " + $p.PackageFullName + " PFN=" + $p.PackageFamilyName + " Location=" + $p.InstallLocation + " SignatureKind=" + $p.SignatureKind)
           $loc = $p.InstallLocation
-          $enc = Join-Path $loc "www\app.js.enc"
-          Write-Output ("installed www/app.js.enc bytes=" + (Get-Item $enc).Length + " sha256=" + (Get-FileHash $enc -Algorithm SHA256).Hash.ToLower())
+          try {
+            $enc = Join-Path $loc "www\app.js.enc"
+            Write-Output ("installed www/app.js.enc bytes=" + (Get-Item $enc -ErrorAction Stop).Length + " sha256=" + (Get-FileHash $enc -Algorithm SHA256).Hash.ToLower())
+          } catch { Write-Output ("install dir not readable by the runner user (WindowsApps ACL): " + $_.Exception.Message) }
 
       - name: run the soak inside the installed package
         shell: pwsh
