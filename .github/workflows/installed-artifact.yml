@@ -1,0 +1,142 @@
+name: installed-artifact
+on:
+  workflow_dispatch:
+    inputs:
+      tag:      { description: 'release tag holding the package', required: true, default: 'pkg-1.4.35.0' }
+      asset:    { description: 'asset file name', required: true, default: 'MustanadPro-0.4.50-1.4.35.0.msix' }
+      sha256:   { description: 'expected sha256 of the asset', required: true, default: '02ddd22276246d0acb04c53224e4887cf6ede19f45367a6cdfd9068a65b14f64' }
+      minutes:  { description: 'soak minutes', required: false, default: '20' }
+jobs:
+  ia:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPO }}
+          token: ${{ secrets.APP_TOKEN }}
+          path: app
+          ref: feat/1.4.30.1
+
+      - name: fetch the exact package that would ship and prove its hash
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path "D:\a\ia" | Out-Null
+          $url = "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ inputs.tag }}"
+          $rel = Invoke-RestMethod -Uri $url -Headers @{ Authorization = "token $env:GITHUB_TOKEN"; Accept = "application/vnd.github+json" }
+          $a = $rel.assets | Where-Object { $_.name -eq "${{ inputs.asset }}" }
+          if (-not $a) { throw "asset ${{ inputs.asset }} not found in release ${{ inputs.tag }}" }
+          $pkg = "D:\a\ia\${{ inputs.asset }}"
+          Invoke-WebRequest -Uri $a.url -Headers @{ Authorization = "token $env:GITHUB_TOKEN"; Accept = "application/octet-stream" } -OutFile $pkg
+          $got = (Get-FileHash $pkg -Algorithm SHA256).Hash.ToLower()
+          Write-Output ("package bytes=" + (Get-Item $pkg).Length + " sha256=" + $got)
+          if ($got -ne "${{ inputs.sha256 }}") { throw "package hash mismatch: got $got want ${{ inputs.sha256 }}" }
+
+      - name: sign the package with a throwaway runner-only certificate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"
+          New-Item -Path $k -Force | Out-Null
+          Set-ItemProperty -Path $k -Name AllowAllTrustedApps -Value 1 -Type DWord
+          Set-ItemProperty -Path $k -Name AllowDevelopmentWithoutDevLicense -Value 1 -Type DWord
+          $pkg = "D:\a\ia\${{ inputs.asset }}"
+          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=0E17E408-2310-4A8A-AB57-78F0DF581E23" -KeyUsage DigitalSignature `
+                  -FriendlyName "Mustanad throwaway test signing" -CertStoreLocation "Cert:\CurrentUser\My" `
+                  -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3","2.5.29.19={text}")
+          $pw = ConvertTo-SecureString -String "throwaway" -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath "D:\a\ia\test.pfx" -Password $pw | Out-Null
+          Import-PfxCertificate -FilePath "D:\a\ia\test.pfx" -CertStoreLocation "Cert:\LocalMachine\Root" -Password $pw | Out-Null
+          Import-PfxCertificate -FilePath "D:\a\ia\test.pfx" -CertStoreLocation "Cert:\LocalMachine\TrustedPeople" -Password $pw | Out-Null
+          $st = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -like '*x64*' } | Select-Object -First 1
+          if (-not $st) { throw "signtool.exe not found" }
+          & $st.FullName sign /fd SHA256 /a /f "D:\a\ia\test.pfx" /p "throwaway" $pkg
+          if ($LASTEXITCODE -ne 0) { throw ("signtool failed rc=" + $LASTEXITCODE) }
+          Write-Output ("signature: " + ((& $st.FullName verify /pa $pkg) -join ' '))
+
+      - name: install the signed package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = "D:\a\ia\${{ inputs.asset }}"
+          Add-AppxPackage -Path $pkg -ForceApplicationShutdown -ErrorAction Stop
+          $p = Get-AppxPackage | Where-Object { $_.Name -like '*Mustanad*' }
+          if (-not $p) { throw "package did not install" }
+          Write-Output ("installed " + $p.PackageFullName + " PFN=" + $p.PackageFamilyName + " SignatureKind=" + $p.SignatureKind + " Version=" + $p.Version)
+
+      - name: run the full round inside the installed package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Get-AppxPackage | Where-Object { $_.Name -like '*Mustanad*' }
+          $pfn = $p.PackageFamilyName
+          $out = Join-Path $env:LOCALAPPDATA ("Packages\" + $pfn + "\LocalCache\Local\soak")
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          foreach ($f in @("sample.pdf","form.pdf")) {
+            $hit = Get-ChildItem "$env:GITHUB_WORKSPACE\app" -Recurse -Filter $f -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($hit) { Copy-Item $hit.FullName $out -Force; Write-Output ("staged " + $f + " " + $hit.Length) } else { Write-Output ("missing " + $f) }
+          }
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          public interface IAppAct3 { int ActivateApplication([In] string appUserModelId, [In] string arguments, [In] int options, [Out] out uint processId); }
+          [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
+          public class AppActMgr3 { }
+          public static class Launcher3 {
+            public static uint Launch(string aumid, string args) {
+              var m = (IAppAct3)new AppActMgr3();
+              uint pid; int hr = m.ActivateApplication(aumid, args, 0, out pid);
+              if (hr != 0) throw new COMException("ActivateApplication failed", hr);
+              return pid;
+            }
+          }
+          "@
+          $pid3 = [Launcher3]::Launch("$pfn!App", "--soak `"$out`" ${{ inputs.minutes }}")
+          Write-Output ("activated pid=" + $pid3)
+          $json = Join-Path $out "soak.json"
+          $deadline = (Get-Date).AddMinutes([int]${{ inputs.minutes }} + 6)
+          while ((Get-Date) -lt $deadline) {
+            if (Test-Path $json) {
+              $t = Get-Content $json -Raw
+              if ($t -match '"tool":"btnIdcard"' -and $t -match '"round":2') { break }
+            }
+            Start-Sleep -Seconds 15
+          }
+          foreach ($fp in @((Join-Path $out "fatal.txt"), (Join-Path $env:LOCALAPPDATA ("Packages\" + $pfn + "\LocalCache\Local\MustanadPro\fatal.txt")))) {
+            if (Test-Path $fp) { Write-Output ("FATAL " + $fp + " :: " + (Get-Content $fp -Raw)) }
+          }
+          if (-not (Test-Path $json)) { throw "soak.json never appeared inside the installed package" }
+          Write-Output "--- soak.json ---"
+          Get-Content $json -Raw | Write-Output
+          Write-Output "--- files ---"
+          Get-ChildItem $out | Select-Object Name,Length | Format-Table -AutoSize | Out-String | Write-Output
+          $pi = "C:\Program Files\Git\ucrt64\bin\pdfinfo.exe"
+          foreach ($f in (Get-ChildItem $out -Filter "printed-*.pdf" -ErrorAction SilentlyContinue)) {
+            Write-Output ("printed=" + $f.Name + " bytes=" + $f.Length + " sha256=" + (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower())
+            if (Test-Path $pi) { & $pi $f.FullName | Select-String -Pattern "Pages|Page size" | ForEach-Object { Write-Output ("  " + $_.Line.Trim()) } }
+          }
+          $src = Join-Path $out "sample.pdf"
+          if (Test-Path $src) { Write-Output ("source sha256=" + (Get-FileHash $src -Algorithm SHA256).Hash.ToLower()) }
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          Write-Output ("screen " + $b.Width + "x" + $b.Height)
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("D:\a\ia\desktop.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          New-Item -ItemType Directory -Force -Path "D:\a\ia\out" | Out-Null
+          Copy-Item (Join-Path $out "*") "D:\a\ia\out" -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Output "copied"
+
+      - name: collect
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-round
+          path: |
+            D:/a/ia/out/**
+            D:/a/ia/desktop.png
+          if-no-files-found: warn
