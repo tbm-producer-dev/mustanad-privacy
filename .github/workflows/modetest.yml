@@ -52,6 +52,8 @@ jobs:
           Write-Output ("installed " + $p.PackageFullName + " Version=" + $p.Version)
       - name: run the mode inside the installed package
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
           $p = Get-AppxPackage | Where-Object { $_.PackageFamilyName -like 'Mohamedfathy.368718F1072B6*' }
