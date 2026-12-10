@@ -1,0 +1,73 @@
+name: make-pri
+# resources.pri for the Windows package: the manifest asks for ms-resource:AppDisplayName, and only a
+# PRI built by makepri.exe can answer it. makepri is a Windows-only SDK tool, so it runs here and the
+# resulting file is committed to the app repo and packed on Linux with the rest of the package.
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref: { description: 'app repo ref', required: false, default: 'feat/1.4.30.1' }
+jobs:
+  pri:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPO }}
+          token: ${{ secrets.APP_TOKEN }}
+          path: app
+          ref: ${{ inputs.app_ref }}
+
+      - name: find makepri and show the switches
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mp = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter makepri.exe -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -like '*x64*' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $mp) { throw 'makepri.exe not found' }
+          Write-Output ("makepri=" + $mp.FullName)
+          (Get-Item $mp.FullName).VersionInfo.FileVersion
+          Write-Output '--- createconfig help ---'
+          & $mp.FullName createconfig /? 2>&1 | Out-String
+          Write-Output '--- new help ---'
+          & $mp.FullName new /? 2>&1 | Out-String
+          "MAKEPRI=$($mp.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: build resources.pri from the ar-EG and en-US strings
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mp = $env:MAKEPRI
+          $stage = 'D:\a\pri\stage'
+          New-Item -ItemType Directory -Force -Path "$stage\Strings\ar-EG", "$stage\Strings\en-US", 'D:\a\pri' | Out-Null
+          Copy-Item 'app\ci\resw\ar-EG\Resources.resw' "$stage\Strings\ar-EG\Resources.resw" -Force
+          Copy-Item 'app\ci\resw\en-US\Resources.resw' "$stage\Strings\en-US\Resources.resw" -Force
+          # the manifest goes in with the same identity the package carries, so the resource map name
+          # and the package identity agree
+          $m = Get-Content 'app\AppxManifest.template.xml' -Raw -Encoding utf8
+          $m = $m.Replace('{{PACKAGE_IDENTITY_NAME}}', 'Mohamedfathy.368718F1072B6')
+          $m = $m.Replace('{{PUBLISHER_CN}}', 'CN=0E17E408-2310-4A8A-AB57-78F0DF581E23')
+          $m = $m.Replace('{{PUBLISHER_DISPLAY_NAME}}', 'Mohamed fathy')
+          $m = $m.Replace('Version="1.4.30.1"', 'Version="1.4.44.0"')
+          Set-Content -Path "$stage\AppxManifest.xml" -Value $m -Encoding utf8
+          Get-ChildItem -Recurse $stage | ForEach-Object { Write-Output ($_.FullName + ' ' + $_.Length) }
+          & $mp createconfig /cf 'D:\a\pri\priconfig.xml' /dq en-US /o
+          if ($LASTEXITCODE -ne 0) { throw "createconfig rc=$LASTEXITCODE" }
+          & $mp new /pr $stage /cf 'D:\a\pri\priconfig.xml' /of 'D:\a\pri\resources.pri' /in 'Mohamedfathy.368718F1072B6' /o
+          if ($LASTEXITCODE -ne 0) { throw "makepri new rc=$LASTEXITCODE" }
+          Get-Item 'D:\a\pri\resources.pri' | ForEach-Object { Write-Output ("resources.pri " + $_.Length + " bytes") }
+          (Get-FileHash 'D:\a\pri\resources.pri' -Algorithm SHA256).Hash.ToLower()
+
+      - name: dump the pri so the strings can be read without Windows
+        shell: pwsh
+        run: |
+          $mp = $env:MAKEPRI
+          & $mp dump /if 'D:\a\pri\resources.pri' /of 'D:\a\pri\pri-dump.xml' /o 2>&1 | Out-String
+          if (Test-Path 'D:\a\pri\pri-dump.xml') { Get-Content 'D:\a\pri\pri-dump.xml' -Raw | Select-Object -First 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pri
+          path: |
+            D:\a\pri\resources.pri
+            D:\a\pri\pri-dump.xml
+            D:\a\pri\priconfig.xml
