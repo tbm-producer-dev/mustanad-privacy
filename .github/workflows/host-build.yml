@@ -1,0 +1,37 @@
+name: host-build
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref: { description: 'app repo ref to build', required: true, default: 'feat/1.4.30.1' }
+jobs:
+  hb:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.APP_REPO }}
+          token: ${{ secrets.APP_TOKEN }}
+          path: app
+          ref: ${{ inputs.app_ref }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: publish the host from this source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cd app
+          dotnet publish host/MustanadHost.csproj -c Release -r win-x64 --self-contained -p:EnableWindowsTargeting=true -o out
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed rc=$LASTEXITCODE" }
+          Get-ChildItem out\MustanadHost.* | Select-Object Name,Length | Format-Table | Out-String | Write-Output
+          Write-Output ("MustanadHost.dll sha256=" + (Get-FileHash out\MustanadHost.dll -Algorithm SHA256).Hash.ToLower())
+          Write-Output ("MustanadHost.dll bytes=" + (Get-Item out\MustanadHost.dll).Length)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hostbin
+          path: |
+            app/out/MustanadHost.dll
+            app/out/MustanadHost.exe
+            app/out/MustanadHost.pdb
+            app/out/MustanadHost.deps.json
+            app/out/MustanadHost.runtimeconfig.json
