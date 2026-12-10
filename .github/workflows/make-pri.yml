@@ -57,6 +57,13 @@ jobs:
           Get-Item 'D:\a\pri\resources.pri' | ForEach-Object { Write-Output ("resources.pri " + $_.Length + " bytes") }
           (Get-FileHash 'D:\a\pri\resources.pri' -Algorithm SHA256).Hash.ToLower()
 
+      - name: the PRI must answer the name in both languages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python app\ci\verify-pri.py --dump 'D:\a\pri\pri-dump.xml'
+          if ($LASTEXITCODE -ne 0) { throw "verify-pri failed: the PRI is not usable" }
+
       - name: dump the pri so the strings can be read without Windows
         shell: pwsh
         run: |
