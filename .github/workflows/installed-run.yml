@@ -156,7 +156,17 @@ jobs:
           $pid2 = [Launcher2]::Launch("$pfn!App", "--soak `"$out`" 3 btnPrint,btnImg")
           Write-Output ("activated pid=" + $pid2)
           $json = Join-Path $out "soak.json"
-          for ($i=0; $i -lt 60; $i++) { if (Test-Path $json) { break }; Start-Sleep -Seconds 5 }
+          # The app writes soak.json as soon as its loop starts, so "the file exists" is not "the tools
+          # ran": run 48445312102 read it 5s in and found attempts:[] while the app was still working.
+          # Wait for the last round to land, or ten minutes, whichever comes first.
+          $deadline = (Get-Date).AddMinutes(10)
+          while ((Get-Date) -lt $deadline) {
+            if (Test-Path $json) {
+              $t = Get-Content $json -Raw
+              if ($t -match '"round":2' -and $t -match '"tool":"btnImg"') { break }
+            }
+            Start-Sleep -Seconds 10
+          }
           $cache = Join-Path $env:LOCALAPPDATA ("Packages\" + $pfn + "\LocalCache\Local")
           foreach ($p in @((Join-Path $out "fatal.txt"), (Join-Path $cache "MustanadPro\fatal.txt"))) {
             if (Test-Path $p) { Write-Output ("FATAL FOUND " + $p + " :: " + (Get-Content $p -Raw)) }
