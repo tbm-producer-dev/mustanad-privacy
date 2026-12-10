@@ -114,6 +114,15 @@ jobs:
             if (Test-Path $fp) { Write-Output ("FATAL " + $fp + " :: " + (Get-Content $fp -Raw)) }
           }
           if (-not (Test-Path $json)) { throw "soak.json never appeared inside the installed package" }
+          $sj = Get-Content $json -Raw | ConvertFrom-Json
+          $n = @($sj.attempts).Count
+          $ok = @($sj.attempts | Where-Object { $_.ok }).Count
+          Write-Output ("attempts=" + $n + " ok_true=" + $ok + " failed=" + ($n - $ok))
+          $sb = Join-Path $out "soak-bundle.txt"
+          if (Test-Path $sb) { Write-Output ("soak-bundle first line: " + (Get-Content $sb -TotalCount 1)) }
+          # A green job with every attempt ok:false is a false pass (run 48452706289 reported success while
+          # all 21 attempts were panels=bootfail). The harness now fails instead of passing.
+          if ($n -eq 0 -or $ok -lt $n) { throw ("harness gate: " + ($n - $ok) + " of " + $n + " attempts failed") }
           Write-Output "--- soak.json ---"
           Get-Content $json -Raw | Write-Output
           Write-Output "--- files ---"
