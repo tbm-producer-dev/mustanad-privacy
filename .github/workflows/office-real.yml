@@ -1,0 +1,132 @@
+name: office-real
+# Real Office files through the installed package, on the user's own path: open -> convert to Word ->
+# edit -> save. Nothing here builds or changes the app: it installs the exact asset whose sha256 is
+# given and drives the demo mode that already ships in it.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:      { description: 'release tag holding the package', required: true, default: 'pkg-1.4.44.0' }
+      asset:    { description: 'asset file name', required: true, default: 'MustanadPro-0.4.50-1.4.44.0.msix' }
+      sha256:   { description: 'expected sha256 of the asset', required: true }
+      files_tag:{ description: 'release tag holding the real Office files', required: true, default: 'realfiles-2026-12-10' }
+jobs:
+  office:
+    runs-on: windows-latest
+    steps:
+      - name: fetch the exact package that would ship and prove its hash
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path "D:\a\ia" | Out-Null
+          $url = "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ inputs.tag }}"
+          $rel = Invoke-RestMethod -Uri $url -Headers @{ Authorization = "token $env:GITHUB_TOKEN"; Accept = "application/vnd.github+json" }
+          $a = $rel.assets | Where-Object { $_.name -eq "${{ inputs.asset }}" }
+          if (-not $a) { throw "asset ${{ inputs.asset }} not found in release ${{ inputs.tag }}" }
+          $pkg = "D:\a\ia\${{ inputs.asset }}"
+          Invoke-WebRequest -Uri $a.url -Headers @{ Authorization = "token $env:GITHUB_TOKEN"; Accept = "application/octet-stream" } -OutFile $pkg
+          $got = (Get-FileHash $pkg -Algorithm SHA256).Hash.ToLower()
+          Write-Output ("package bytes=" + (Get-Item $pkg).Length + " sha256=" + $got)
+          if ($got -ne "${{ inputs.sha256 }}") { throw "package hash mismatch: got $got want ${{ inputs.sha256 }}" }
+
+      - name: fetch the real Office files
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = 'D:\a\ia\files'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $url = "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ inputs.files_tag }}"
+          $rel = Invoke-RestMethod -Uri $url -Headers @{ Authorization = "token $env:GITHUB_TOKEN"; Accept = "application/vnd.github+json" }
+          foreach ($a in $rel.assets) {
+            $out = Join-Path $dir $a.name
+            Invoke-WebRequest -Uri $a.url -Headers @{ Authorization = "token $env:GITHUB_TOKEN"; Accept = "application/octet-stream" } -OutFile $out
+            Write-Output ("file " + $a.name + " " + (Get-Item $out).Length + " sha256=" + (Get-FileHash $out -Algorithm SHA256).Hash.ToLower())
+          }
+
+      - name: sign the package with a throwaway runner-only certificate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"
+          New-Item -Path $k -Force | Out-Null
+          Set-ItemProperty -Path $k -Name AllowAllTrustedApps -Value 1 -Type DWord
+          Set-ItemProperty -Path $k -Name AllowDevelopmentWithoutDevLicense -Value 1 -Type DWord
+          $pkg = "D:\a\ia\${{ inputs.asset }}"
+          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=0E17E408-2310-4A8A-AB57-78F0DF581E23" -KeyUsage DigitalSignature `
+                  -FriendlyName "Mustanad throwaway test signing" -CertStoreLocation "Cert:\CurrentUser\My" `
+                  -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3","2.5.29.19={text}")
+          $pw = ConvertTo-SecureString -String "throwaway" -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath "D:\a\ia\test.pfx" -Password $pw | Out-Null
+          Import-PfxCertificate -FilePath "D:\a\ia\test.pfx" -CertStoreLocation "Cert:\LocalMachine\Root" -Password $pw | Out-Null
+          Import-PfxCertificate -FilePath "D:\a\ia\test.pfx" -CertStoreLocation "Cert:\LocalMachine\TrustedPeople" -Password $pw | Out-Null
+          $st = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -like '*x64*' } | Select-Object -First 1
+          if (-not $st) { throw "signtool.exe not found" }
+          & $st.FullName sign /fd SHA256 /a /f "D:\a\ia\test.pfx" /p "throwaway" $pkg
+          if ($LASTEXITCODE -ne 0) { throw ("signtool failed rc=" + $LASTEXITCODE) }
+          Write-Output ("signature ok: " + ((& $st.FullName verify /pa $pkg) -join ' '))
+
+      - name: install the signed package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-AppxPackage -Path "D:\a\ia\${{ inputs.asset }}" -ForceApplicationShutdown -ErrorAction Stop
+          $p = Get-AppxPackage | Where-Object { $_.PackageFamilyName -like 'Mohamedfathy.368718F1072B6*' }
+          if (-not $p) { throw "package did not install" }
+          Write-Output ("installed " + $p.PackageFullName + " Version=" + $p.Version)
+
+      - name: open, convert to Word, edit and save every real file inside the installed package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Get-AppxPackage | Where-Object { $_.PackageFamilyName -like 'Mohamedfathy.368718F1072B6*' }
+          $pfn = $p.PackageFamilyName
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          public interface IAppAct3 { int ActivateApplication([In] string appUserModelId, [In] string arguments, [In] int options, [Out] out uint processId); }
+          [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
+          public class AppActMgr3 { }
+          public static class Launcher3 {
+            public static uint Launch(string aumid, string args) {
+              var m = (IAppAct3)new AppActMgr3();
+              uint pid; int hr = m.ActivateApplication(aumid, args, 0, out pid);
+              if (hr != 0) throw new COMException("ActivateApplication failed", hr);
+              return pid;
+            }
+          }
+          "@
+          foreach ($f in (Get-ChildItem 'D:\a\ia\files' -File | Sort-Object Name)) {
+            $name = [System.IO.Path]::GetFileNameWithoutExtension($f.Name)
+            $dir = "D:\a\ia\demo-$name"
+            Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $hostDir = Join-Path $dir 'host'
+            New-Item -ItemType Directory -Force -Path $hostDir | Out-Null
+            # The host writes a saved file where MP_TEST_DL points; it is read from the registry at
+            # process start, so it is set per file before the shell activates the app.
+            [Environment]::SetEnvironmentVariable("MP_TEST_DL", $hostDir, "User")
+            [Environment]::SetEnvironmentVariable("MP_TEST_DL", $hostDir, "Machine")
+            Get-Process MustanadHost -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 3
+            $pid3 = [Launcher3]::Launch("$pfn!App", "--demo `"$dir`" --doc `"$($f.FullName)`"")
+            Write-Output ("activated " + $f.Name + " pid=" + $pid3)
+            $done = Join-Path $dir 'done-demo.txt'
+            $deadline = (Get-Date).AddMinutes(6)
+            while ((Get-Date) -lt $deadline -and -not (Test-Path $done)) { Start-Sleep -Seconds 5 }
+            Write-Output ("done=" + (Test-Path $done) + " for " + $f.Name)
+            Start-Sleep -Seconds 3
+            Get-Process MustanadHost -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 3
+            Get-ChildItem -Recurse $dir | ForEach-Object { Write-Output ("  " + $_.FullName + " " + $_.Length) }
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: office-real
+          path: D:\a\ia\demo-*
