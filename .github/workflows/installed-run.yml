@@ -73,11 +73,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $mk = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter makemsix.exe -ErrorAction SilentlyContinue |
+          $mk = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10" -Recurse -Include makemsix.exe,makeappx.exe -ErrorAction SilentlyContinue |
                 Where-Object { $_.FullName -like '*x64*' } | Select-Object -First 1
-          if (-not $mk) { throw "makemsix.exe not found on the runner" }
-          Write-Output ("makemsix: " + $mk.FullName)
-          & $mk.FullName pack -d "D:\a\ir\layout" -p "D:\a\ir\MustanadTest.msix"
+          if (-not $mk) { throw "neither makemsix.exe nor makeappx.exe found on the runner" }
+          Write-Output ("packer: " + $mk.FullName)
+          if ($mk.Name -like 'makeappx*') { & $mk.FullName pack /d "D:\a\ir\layout" /p "D:\a\ir\MustanadTest.msix" /o }
+          else { & $mk.FullName pack -d "D:\a\ir\layout" -p "D:\a\ir\MustanadTest.msix" }
+          if ($LASTEXITCODE -ne 0) { throw ("packer failed rc=" + $LASTEXITCODE) }
           if (-not (Test-Path "D:\a\ir\MustanadTest.msix")) { throw "pack produced no msix" }
           Write-Output ("packed bytes=" + (Get-Item "D:\a\ir\MustanadTest.msix").Length)
           # throwaway certificate: generated here, used here, deleted here. It is not the store identity
@@ -89,8 +91,9 @@ jobs:
           Export-PfxCertificate -Cert $cert -FilePath "D:\a\ir\test.pfx" -Password $pw | Out-Null
           Import-PfxCertificate -FilePath "D:\a\ir\test.pfx" -CertStoreLocation "Cert:\LocalMachine\Root" -Password $pw | Out-Null
           Import-PfxCertificate -FilePath "D:\a\ir\test.pfx" -CertStoreLocation "Cert:\LocalMachine\TrustedPeople" -Password $pw | Out-Null
-          $st = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+          $st = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
                 Where-Object { $_.FullName -like '*x64*' } | Select-Object -First 1
+          if (-not $st) { $g = Get-Command signtool.exe -ErrorAction SilentlyContinue; if ($g) { $st = Get-Item $g.Source } }
           if (-not $st) { throw "signtool.exe not found on the runner" }
           & $st.FullName sign /fd SHA256 /a /f "D:\a\ir\test.pfx" /p "throwaway" "D:\a\ir\MustanadTest.msix"
           if ($LASTEXITCODE -ne 0) { throw ("signtool failed rc=" + $LASTEXITCODE) }
