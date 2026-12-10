@@ -1,0 +1,91 @@
+name: modetest
+# Runs one host self-test mode inside the installed package: locktest, paytest, trialtest, reminderstest.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:    { description: 'release tag', required: true, default: 'pkg-1.4.46.0' }
+      asset:  { description: 'asset name', required: true, default: 'MustanadPro-0.4.50-1.4.46.0.msix' }
+      sha256: { description: 'expected sha256', required: true, default: '74c029690ebecdc3d82c2dd65d0372b843e078625984dca30ac4b8bf39ae6b07' }
+      mode:   { description: 'host mode without the leading dashes', required: true, default: 'locktest' }
+jobs:
+  mt:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: fetch the exact package and prove its hash
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path "D:\a\mt" | Out-Null
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ inputs.tag }}" -Headers @{ Authorization = "token $env:GITHUB_TOKEN" }
+          $a = $rel.assets | Where-Object { $_.name -eq "${{ inputs.asset }}" }
+          if (-not $a) { throw "asset not found" }
+          $pkg = "D:\a\mt\${{ inputs.asset }}"
+          Invoke-WebRequest -Uri $a.url -Headers @{ Authorization = "token $env:GITHUB_TOKEN"; Accept = "application/octet-stream" } -OutFile $pkg
+          $got = (Get-FileHash $pkg -Algorithm SHA256).Hash.ToLower()
+          Write-Output ("package bytes=" + (Get-Item $pkg).Length + " sha256=" + $got)
+          if ($got -ne "${{ inputs.sha256 }}") { throw "hash mismatch: $got" }
+      - name: sign with a throwaway runner-only certificate and install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"
+          New-Item -Path $k -Force | Out-Null
+          Set-ItemProperty -Path $k -Name AllowAllTrustedApps -Value 1 -Type DWord
+          Set-ItemProperty -Path $k -Name AllowDevelopmentWithoutDevLicense -Value 1 -Type DWord
+          $pkg = "D:\a\mt\${{ inputs.asset }}"
+          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=0E17E408-2310-4A8A-AB57-78F0DF581E23" -KeyUsage DigitalSignature -FriendlyName "Mustanad throwaway test signing" -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3","2.5.29.19={text}")
+          $pw = ConvertTo-SecureString -String "throwaway" -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath "D:\a\mt\test.pfx" -Password $pw | Out-Null
+          Import-PfxCertificate -FilePath "D:\a\mt\test.pfx" -CertStoreLocation "Cert:\LocalMachine\Root" -Password $pw | Out-Null
+          Import-PfxCertificate -FilePath "D:\a\mt\test.pfx" -CertStoreLocation "Cert:\LocalMachine\TrustedPeople" -Password $pw | Out-Null
+          $st = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like '*x64*' } | Select-Object -First 1
+          if (-not $st) { throw "signtool.exe not found" }
+          & $st.FullName sign /fd SHA256 /a /f "D:\a\mt\test.pfx" /p "throwaway" $pkg
+          if ($LASTEXITCODE -ne 0) { throw "sign failed" }
+          Add-AppxPackage -Path $pkg -ForceApplicationShutdown -ErrorAction Stop
+          $p = Get-AppxPackage | Where-Object { $_.PackageFamilyName -like 'Mohamedfathy.368718F1072B6*' }
+          if (-not $p) { throw "package did not install" }
+          Write-Output ("installed " + $p.PackageFullName + " Version=" + $p.Version)
+      - name: run the mode inside the installed package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Get-AppxPackage | Where-Object { $_.PackageFamilyName -like 'Mohamedfathy.368718F1072B6*' }
+          $pfn = $p.PackageFamilyName
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          public interface IAppAct3 { int ActivateApplication([In] string appUserModelId, [In] string arguments, [In] int options, [Out] out uint processId); }
+          [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
+          public class AppActMgr3 { }
+          public static class Launcher3 {
+            public static uint Launch(string aumid, string args) {
+              var m = (IAppAct3)new AppActMgr3();
+              uint pid; int hr = m.ActivateApplication(aumid, args, 0, out pid);
+              if (hr != 0) throw new COMException("ActivateApplication failed", hr);
+              return pid;
+            }
+          }
+          "@
+          $dir = "D:\a\mt\res"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          if (Test-Path 'ci\sample.pdf') { Copy-Item 'ci\sample.pdf' $dir }
+          $pid3 = [Launcher3]::Launch("$pfn!App", "--${{ inputs.mode }} `"$dir`"")
+          Write-Output ("activated pid=" + $pid3)
+          $deadline = (Get-Date).AddMinutes(9)
+          while ((Get-Date) -lt $deadline -and -not (Get-ChildItem -Path $dir -Filter *.json -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 5 }
+          Get-ChildItem $dir | Select-Object Name, Length | Write-Output
+          Get-ChildItem $dir -Filter *.json | ForEach-Object { Write-Output ("--- " + $_.Name + " ---"); Get-Content $_.FullName | Write-Output }
+          if (Test-Path (Join-Path $dir 'host-diag.txt')) { Write-Output "--- host-diag ---"; Get-Content (Join-Path $dir 'host-diag.txt') | Select-Object -Last 40 | Write-Output }
+          Start-Sleep -Seconds 2
+          Get-Process MustanadHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not (Get-ChildItem -Path $dir -Filter *.json -ErrorAction SilentlyContinue)) { throw "mode ${{ inputs.mode }} produced no result file" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mode-${{ inputs.mode }}
+          path: D:\a\mt\res
