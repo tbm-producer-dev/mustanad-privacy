@@ -128,6 +128,7 @@ jobs:
           Write-Output ("soak dir " + $out + " sample=" + (Test-Path (Join-Path $out "sample.pdf")))
           $src = @"
           using System;
+          using System.Reflection;
           using System.Runtime.InteropServices;
           public class L2 {
             [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -173,6 +174,9 @@ jobs:
           }
           $src = Join-Path $out "sample.pdf"
           if ($src -and (Test-Path $src)) { Write-Output ("source sha256=" + (Get-FileHash $src -Algorithm SHA256).Hash.ToLower()) }
+          New-Item -ItemType Directory -Force -Path "D:\a\ir\soak-out" | Out-Null
+          Copy-Item (Join-Path $out "*") "D:\a\ir\soak-out" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "D:\a\ir\soak-out" | Select-Object Name,Length | Format-Table -AutoSize | Out-String | Write-Output
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -189,5 +193,5 @@ jobs:
           name: installed-run
           path: |
             D:/a/ir/desktop-installed.png
-            C:/Users/runneradmin/AppData/Local/Packages/**/LocalCache/Local/soak/**
+            D:/a/ir/soak-out/**
           if-no-files-found: warn
